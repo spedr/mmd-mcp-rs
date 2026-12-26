@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "mmd-bridge"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "mmd-protocol",
@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "mmd-mcp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "mmd-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
 ]

@@ -1,10 +1,20 @@
-# mmd-mcp
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-dark.svg">
+    <img src="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-light.svg" alt="mmd-mcp" width="440">
+  </picture>
+</h1>
 
 English | [日本語](https://github.com/spedr/mmd-mcp-rs/blob/main/README.ja.md)
 
-An MCP server for MikuMikuDance. AI agents can load models and motions, write
-keyframes, take pictures and export videos. It runs inside MMD, so no dialogs pop up
-and MMD stays usable while the agent works.
+**A fast, low-friction MikuMikuDance driver for AI agents.**
+
+Agents can load models and motions, write keyframes, take pictures and export videos.
+The server runs inside MMD:
+
+- **Fast**: Miku loads in about half a second, and 1,000 keyframes are written in 0.15.
+- **Low friction**: no dialogs to click through, nothing to install besides two files,
+  and MMD stays usable while the agent works.
 
 ## Install
 
@@ -60,6 +70,11 @@ MikuMikuEffect is untested.
 `cargo build --release` puts both files in `target\release`. See
 [how it works](https://github.com/spedr/mmd-mcp-rs/blob/main/docs/design.md) and
 [how to contribute](https://github.com/spedr/mmd-mcp-rs/blob/main/AGENTS.md).
+
+## Credits
+
+Inspired by [BeamManP/mmd-mcp](https://github.com/BeamManP/mmd-mcp), a Python MCP server
+for MMD that also edits MikuMikuEffect settings.
 
 [MIT license](https://github.com/spedr/mmd-mcp-rs/blob/main/LICENSE). Unofficial; MMD is
 not included.
