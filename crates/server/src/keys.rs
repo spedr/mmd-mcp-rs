@@ -19,7 +19,7 @@ use crate::rotation;
 use crate::vmd::{CAMERA_NAME, Motion, same_key_name};
 
 const DEFAULT_CURVE: [u8; 4] = [20, 20, 107, 107];
-const DEFAULT_LIMIT: usize = 200;
+const DEFAULT_LIMIT: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -54,9 +54,10 @@ impl From<Kind> for KeyKind {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Selection {
-    /// Model slot for bone, morph and display keys. Without it, scene keys are used.
+    /// Model slot. Without it, the keys of the scene are used.
     pub(crate) model: Option<u8>,
-    /// Kinds of key; by default all kinds of the model, or all kinds of the scene.
+    /// Kinds of key: bone, morph and display with `model`, the others without. All of them
+    /// by default.
     pub(crate) kinds: Option<Vec<Kind>>,
     /// Only bones or morphs with these Japanese names; needs `model`.
     pub(crate) names: Option<Vec<String>>,
@@ -110,7 +111,7 @@ impl Selection {
 pub(crate) struct ReadKeys {
     #[serde(flatten)]
     selection: Selection,
-    /// Most keys to return, 200 by default. Totals are always complete.
+    /// Most keys to return, 100 by default. The counts always cover all that match.
     limit: Option<usize>,
 }
 
@@ -122,7 +123,10 @@ fn take<K>(keys: Vec<K>, left: &mut usize, show: impl Fn(K) -> Value) -> Value {
 }
 
 fn show_curves(shown: &mut Value, curves: &[[u8; 4]]) {
-    if curves.iter().any(|curve| *curve != DEFAULT_CURVE) {
+    // One curve stands for all channels, as in the input.
+    let same = curves.iter().all(|curve| *curve == curves[0]);
+    let curves = if same { &curves[..1] } else { curves };
+    if curves != [DEFAULT_CURVE] {
         shown["curves"] = json!(curves);
     }
 }
@@ -281,7 +285,7 @@ pub(crate) fn show_accessory(state: &AccessoryState) -> Value {
     })
 }
 
-/// A bone of a model. Pass null to detach.
+/// A bone of a model.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Attachment {
@@ -297,19 +301,29 @@ fn nullable<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
     Option::deserialize(input).map(Some)
 }
 
-/// Keys to write. A field left out keeps the value of the key at that frame, or
-/// else of the last key before it. Existing keys at the same frame are replaced.
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub(crate) struct WriteKeys {
-    /// Model slot, required for bones, morphs and display.
-    model: Option<u8>,
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WriteModelKeys {
+    /// Model slot, as listed by `get_scene`.
+    model: u8,
+    #[serde(default)]
     bones: Vec<BoneInput>,
+    #[serde(default)]
     morphs: Vec<MorphInput>,
+    /// Visibility and IK switches.
+    #[serde(default)]
     display: Vec<DisplayInput>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+#[derive(Default)]
+pub(crate) struct WriteSceneKeys {
     camera: Vec<CameraInput>,
     light: Vec<LightInput>,
+    /// Self shadows.
     shadow: Vec<ShadowInput>,
+    /// Gravity of the physics.
     gravity: Vec<GravityInput>,
     accessories: Vec<AccessoryInput>,
 }
@@ -321,23 +335,26 @@ type CurveInput = Option<Vec<[u8; 4]>>;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct BoneInput {
-    /// Japanese bone name.
+    /// Japanese name, exactly as `get_model` lists it.
     bone: String,
     frame: u32,
-    /// Offset from the rest position.
+    /// Offset [x, y, z] from the rest position. Most bones only rotate; the center and IK
+    /// bones also move.
     position: Option<[f32; 3]>,
-    /// Degrees around X, Y and Z, as in MMD's bone panel.
+    /// Degrees [x, y, z], as in MMD's bone panel.
     rotation: Option<[f32; 3]>,
-    /// `[x1, y1, x2, y2]` in 0..=127, once or for each of X, Y, Z and rotation.
+    /// How to blend from the previous key: Bézier control points [x1, y1, x2, y2], 0 to
+    /// 127. Pass one for everything, or four for X, Y, Z and rotation. [20, 20, 107, 107]
+    /// is linear and the default; [64, 0, 64, 127] eases in and out.
     curves: CurveInput,
-    /// False lets the key override physics on a physics bone.
+    /// False makes a physics bone follow this key instead of physics.
     physics: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct MorphInput {
-    /// Japanese morph name.
+    /// Japanese name, exactly as `get_model` lists it.
     morph: String,
     frame: u32,
     /// 0 to 1.
@@ -348,8 +365,9 @@ struct MorphInput {
 #[serde(deny_unknown_fields)]
 struct DisplayInput {
     frame: u32,
+    /// Whether the model is drawn.
     visible: Option<bool>,
-    /// IK switches by IK bone name, such as {"右足ＩＫ": false}.
+    /// Turns IK on or off by IK bone, such as {"右足ＩＫ": false}.
     ik: Option<BTreeMap<String, bool>>,
 }
 
@@ -357,23 +375,25 @@ struct DisplayInput {
 #[serde(deny_unknown_fields)]
 struct CameraInput {
     frame: u32,
-    /// The point the camera looks at. With `follow`, the camera's own offset from
-    /// the bone along the view axes: [0, 0, -20] looks at it from 20 units away.
+    /// The point [x, y, z] to look at. With `follow`, the camera's own offset from the bone
+    /// along the view axes: [0, 0, -20] looks at it from 20 units away.
     position: Option<[f32; 3]>,
-    /// Degrees, as in the camera panel. Positive X looks down.
+    /// Degrees [x, y, z] to turn around that point. Positive X looks down from above.
     rotation: Option<[f32; 3]>,
-    /// Distance from the point, 45 in a new project. Unused with `follow`.
+    /// Distance from the point, 45 in a new project. Not with `follow`.
     distance: Option<f32>,
-    /// Vertical field of view, 1 to 125 whole degrees.
+    /// Vertical field of view in whole degrees, 1 to 125; 30 in a new project.
     #[schemars(range(min = 1, max = 125))]
     fov: Option<u8>,
     perspective: Option<bool>,
-    /// The bone to follow, or null for none.
+    /// The bone to follow, or null to stop following.
     #[serde(default, deserialize_with = "nullable")]
+    #[schemars(extend("x-null-matters" = true))]
     #[expect(clippy::option_option, reason = "distinguishes missing from null")]
     follow: Option<Option<Attachment>>,
-    /// `[x1, y1, x2, y2]` in 0..=127, once or for each of X, Y, Z, rotation,
-    /// distance and field of view.
+    /// How to blend from the previous key: Bézier control points [x1, y1, x2, y2], 0 to
+    /// 127. Pass one for everything, or six for X, Y, Z, rotation, distance and field of
+    /// view. [20, 20, 107, 107] is linear and the default.
     curves: CurveInput,
 }
 
@@ -381,9 +401,9 @@ struct CameraInput {
 #[serde(deny_unknown_fields)]
 struct LightInput {
     frame: u32,
-    /// RGB, 0 to 255.
+    /// [red, green, blue], 0 to 255; 154 each in a new project.
     color: Option<[f32; 3]>,
-    /// Direction the light travels, each axis -1 to 1.
+    /// Direction [x, y, z] in which the light travels, each -1 to 1.
     direction: Option<[f32; 3]>,
 }
 
@@ -402,11 +422,13 @@ struct ShadowInput {
 #[serde(deny_unknown_fields)]
 struct GravityInput {
     frame: u32,
+    /// 9.8 in a new project.
     acceleration: Option<f32>,
-    /// Each axis -1 to 1.
+    /// Direction [x, y, z] of the pull, each -1 to 1.
     direction: Option<[f32; 3]>,
     /// Noise amount, or null for none.
     #[serde(default, deserialize_with = "nullable")]
+    #[schemars(extend("x-null-matters" = true))]
     #[expect(clippy::option_option, reason = "distinguishes missing from null")]
     noise: Option<Option<u32>>,
 }
@@ -414,19 +436,22 @@ struct GravityInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AccessoryInput {
-    /// Accessory slot.
+    /// Accessory slot, as listed by `get_scene`.
     accessory: u8,
     frame: u32,
+    /// Offset [x, y, z] from the parent.
     position: Option<[f32; 3]>,
-    /// Degrees.
+    /// Degrees [x, y, z].
     rotation: Option<[f32; 3]>,
     scale: Option<f32>,
     /// 0 to 1.
     opacity: Option<f32>,
     visible: Option<bool>,
+    /// Whether it casts a shadow.
     shadow: Option<bool>,
     /// The bone to attach to, or null for the ground.
     #[serde(default, deserialize_with = "nullable")]
+    #[schemars(extend("x-null-matters" = true))]
     #[expect(clippy::option_option, reason = "distinguishes missing from null")]
     parent: Option<Option<Attachment>>,
 }
@@ -479,11 +504,19 @@ fn everything(model: Option<u8>, kinds: Vec<KeyKind>, names: Option<Vec<String>>
     KeyQuery { model, kinds, names, accessory: None, first: 0, last: u32::MAX }
 }
 
-pub(crate) fn write(mmd: &mut Mmd, input: WriteKeys) -> Result<Value> {
-    let WriteKeys { model, bones, morphs, display, camera, light, shadow, gravity, accessories } =
-        input;
+pub(crate) fn write_model(mmd: &mut Mmd, input: WriteModelKeys) -> Result<Value> {
+    let WriteModelKeys { model, bones, morphs, display } = input;
+    let written = json!({ "bones": bones.len(), "morphs": morphs.len(), "display": display.len() });
+    let now = mmd.scene()?;
+    editable(&now)?;
+    let motion = model_motion(mmd, model, bones, morphs, display)?;
+    write(mmd, now.frame, Some(model), &motion, Vec::new())?;
+    Ok(json!({ "written": written }))
+}
+
+pub(crate) fn write_scene(mmd: &mut Mmd, input: WriteSceneKeys) -> Result<Value> {
+    let WriteSceneKeys { camera, light, shadow, gravity, accessories } = input;
     let written = json!({
-        "bones": bones.len(), "morphs": morphs.len(), "display": display.len(),
         "camera": camera.len(), "light": light.len(), "shadow": shadow.len(),
         "gravity": gravity.len(), "accessories": accessories.len(),
     });
@@ -492,44 +525,43 @@ pub(crate) fn write(mmd: &mut Mmd, input: WriteKeys) -> Result<Value> {
     let follows = camera.iter().filter_map(|key| key.follow.as_ref());
     let parents = accessories.iter().filter_map(|key| key.parent.as_ref());
     check_attachments(mmd, follows.chain(parents).flatten())?;
-
-    let motion = model_motion(mmd, model, bones, morphs, display)?;
-    let (scene, mut after) = scene_motion(mmd, camera, light, shadow)?;
+    let (motion, mut after) = scene_motion(mmd, camera, light, shadow)?;
     after.extend(gravity_steps(mmd, gravity)?);
     after.extend(accessory_steps(mmd, accessories)?);
-    ensure!(
-        !(motion.is_empty() && scene.is_empty() && after.is_empty()),
-        "there are no keys to write"
-    );
+    write(mmd, now.frame, None, &motion, after)?;
+    Ok(json!({ "written": written }))
+}
 
+/// Loads `motion` onto a model or the scene, and then runs `after`.
+fn write(
+    mmd: &mut Mmd,
+    frame: u32,
+    slot: Option<u8>,
+    motion: &Motion,
+    after: Vec<Step>,
+) -> Result<()> {
+    ensure!(!(motion.is_empty() && after.is_empty()), "there are no keys to write");
     // MMD inserts motion files at the current frame, so load them at frame 0.
     let mut run = Run {
-        steps: vec![go_to(0)],
-        cleanup: vec![go_to(now.frame), Step::Frames(1)],
+        steps: vec![go_to(0), Step::SelectModel(slot)],
+        cleanup: vec![go_to(frame), Step::Frames(1)],
         ..Run::default()
     };
-    let folder = std::env::temp_dir().join("mmd-mcp");
-    let mut files = Vec::new();
-    for (motion, slot) in [(motion, model), (scene, None)] {
-        if !motion.is_empty() {
-            let file = folder.join(format!("{}-{}.vmd", std::process::id(), files.len()));
-            fs::write(&file, motion.encode()?)?;
-            run.files.push(file.to_string_lossy().into_owned());
-            files.push(file);
-            run.steps.extend([Step::SelectModel(slot), Step::Command(209)]);
-        }
+    let name = format!("{}.vmd", std::process::id());
+    let file = std::env::temp_dir().join("mmd-mcp").join(name);
+    if !motion.is_empty() {
+        fs::write(&file, motion.encode()?)?;
+        run.files.push(file.to_string_lossy().into_owned());
+        run.steps.push(Step::Command(209));
     }
-    if !after.is_empty() {
-        run.steps.push(Step::SelectModel(None));
-        run.steps.append(&mut after);
-    }
+    run.steps.extend(after);
     let result = mmd.run(run);
-    for file in files {
+    if !motion.is_empty() {
         fs::remove_file(file)?;
     }
-    // MMD only asks about the model names in these files, which are the server's own.
+    // MMD only asks about the model name in the file, which is the server's own.
     result.context("some of the keys may have been written")?;
-    Ok(json!({ "written": written }))
+    Ok(())
 }
 
 /// Checks that MMD can attach to these bones, before anything is written.
@@ -548,7 +580,7 @@ fn check_attachments<'a>(
             let listed = |bone: &Bone| bone.name == name && !matches!(bone.kind, 7 | 9..);
             ensure!(
                 model.bones.iter().any(listed),
-                "model {slot} has no visible bone \"{name}\"; see the model tool"
+                "model {slot} has no visible bone \"{name}\"; see get_model"
             );
         }
     }
@@ -557,7 +589,7 @@ fn check_attachments<'a>(
 
 fn model_motion(
     mmd: &mut Mmd,
-    model: Option<u8>,
+    slot: u8,
     bones: Vec<BoneInput>,
     morphs: Vec<MorphInput>,
     display: Vec<DisplayInput>,
@@ -565,7 +597,6 @@ fn model_motion(
     if bones.is_empty() && morphs.is_empty() && display.is_empty() {
         return Ok(Motion::default());
     }
-    let slot = model.context("bone, morph and display keys need `model`")?;
     let info = mmd.model(slot)?;
     let known: Vec<&str> = info.bones.iter().map(|bone| bone.name.as_str()).collect();
     for key in &bones {
@@ -632,7 +663,7 @@ fn check_name(name: &str, known: &[&str], what: &str) -> Result<()> {
         .iter()
         .find(|known| same_key_name(known, name))
         .filter(|_| known.contains(&name))
-        .ok_or_else(|| anyhow!("the model has no {what} \"{name}\"; see the model tool"))?;
+        .ok_or_else(|| anyhow!("the model has no {what} \"{name}\"; see get_model"))?;
     ensure!(
         *first == name,
         "MMD matches keys by 15 bytes and would take \"{name}\" for \"{first}\""
@@ -813,18 +844,20 @@ pub(crate) struct EditKeys {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", tag = "type", deny_unknown_fields)]
 enum Operation {
-    /// Deletes the keys. Keys at frame 0 return to their defaults instead.
+    /// Keys at frame 0 return to their defaults instead.
     Delete,
-    /// Copies the keys so that the first selected frame lands on `to_frame`.
+    /// Copies the keys.
     Copy {
+        /// Where the first of the selected keys goes; the rest keep their distance from it.
         to_frame: u32,
         /// Swaps left and right bones. Bone and morph keys only.
         #[serde(default)]
         mirrored: bool,
-        /// Pastes into another model.
+        /// Slot of another model to copy to; the same one by default.
         to_model: Option<u8>,
     },
-    /// Multiplies and then offsets the values of bone or camera keys.
+    /// Multiplies the values of bone or camera keys, then adds an offset. Needs `kinds` to
+    /// be just `["bone"]` or `["camera"]`.
     Transform {
         #[serde(default = "ones")]
         position_scale: [f32; 3],
@@ -845,17 +878,21 @@ enum Operation {
         #[serde(default)]
         fov_offset: f32,
     },
-    /// Multiplies and then offsets morph weights.
+    /// Multiplies morph weights, then adds an offset. Needs `kinds` to be `["morph"]`.
     ScaleMorphs {
         #[serde(default = "one")]
         scale: f32,
         #[serde(default)]
         offset: f32,
     },
-    /// Stretches or shrinks the time between `first` and `last`, which are required.
-    /// Works on all bones or morphs of a model.
-    ScaleTime { factor: f32 },
-    /// Switches physics on or off for keys of physics bones.
+    /// Stretches or shrinks the time between `first` and `last`. Needs both and `model`,
+    /// and moves all bones or morphs, so `names` is not allowed.
+    ScaleTime {
+        /// 2 makes the motion twice as long.
+        factor: f32,
+    },
+    /// Lets keys of physics bones follow physics or override it. Needs `kinds` to be
+    /// `["bone"]`.
     SetPhysics { enabled: bool },
 }
 

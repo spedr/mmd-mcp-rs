@@ -30,12 +30,13 @@ pub(crate) fn go_to(frame: u32) -> Step {
 
 /// Checks that keys and the current frame can change without losing anything.
 pub(crate) fn editable(scene: &Scene) -> Result<()> {
-    ensure!(!scene.playback.playing, "MMD is playing; stop it with timeline first");
+    ensure!(!scene.playback.playing, "MMD is playing; stop it with set_timeline first");
     let posed = scene.models.iter().find(|model| model.unregistered);
     if let Some(model) = posed {
         bail!(
             "the pose on screen of model {} has changes without a key, which this would lose; \
-             keep them with the action register_pose, or pass discard_poses to timeline",
+             ask the user, then use run_command with register_pose to keep them or discard_poses to \
+             drop them",
             model.slot
         );
     }

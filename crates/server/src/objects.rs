@@ -12,30 +12,29 @@ use crate::scene;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditModel {
-    /// Model slot, as listed by scene.
+    /// Model slot, as listed by `get_scene`.
     model: u8,
     /// Whether the model receives self shadows.
     self_shadow: Option<bool>,
     /// Draws the model with additive blending.
     additive: Option<bool>,
-    /// 0 to 2.
+    /// Outline thickness, 0 to 2.
     edge_thickness: Option<f32>,
     /// Position in the drawing order, from 1.
     draw_order: Option<u8>,
     /// Position in the physics and outer parent calculation order, from 1.
     calculation_order: Option<u8>,
     outer_parent: Option<OuterParent>,
-    /// Removes the model and its keys. This cannot be undone.
-    #[serde(default)]
-    delete: bool,
 }
 
-/// Attaches a bone to another model or the ground, with a key at `frame`.
+/// Attaches a bone to another model or to the ground, from a frame on.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct OuterParent {
+    /// Where to write the key.
     frame: u32,
-    /// One of the model's `outer_parent_bones`; the model root by default.
+    /// One of the model's `outer_parent_bones`, as listed by `get_model`; by default the
+    /// whole model.
     bone: Option<String>,
     parent: Parent,
     /// Also writes a bone key that keeps the bone where it is. Needs `bone`.
@@ -49,6 +48,7 @@ enum Parent {
     /// Follows the model as usual.
     None,
     Ground,
+    /// Follows a bone of another model.
     Bone {
         model: u8,
         bone: String,
@@ -70,11 +70,6 @@ pub(crate) fn edit_model(mmd: &mut Mmd, input: EditModel) -> Result<Value> {
     let model = scene.models.iter().find(|model| model.slot == input.model);
     let model = model.with_context(|| format!("no model in slot {}", input.model))?;
     let mut run = Run { steps: vec![Step::SelectModel(Some(input.model))], ..Run::default() };
-    if input.delete {
-        run.steps.extend([Step::Command(437), Step::Frames(1)]);
-        let outcome = mmd.run(run)?;
-        return Ok(with_messages(json!({ "deleted": model.name }), &outcome));
-    }
     run.steps.extend(input.self_shadow.map(|on| Step::Check(440, on)));
     run.steps.extend(input.additive.map(|on| Step::Check(441, on)));
     if let Some(thickness) = input.edge_thickness {
@@ -143,15 +138,12 @@ pub(crate) fn edit_model(mmd: &mut Mmd, input: EditModel) -> Result<Value> {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct EditAccessory {
-    /// Accessory slot, as listed by scene.
+    /// Accessory slot, as listed by `get_scene`.
     accessory: u8,
     /// Draws the accessory with additive blending.
     additive: Option<bool>,
     /// Position in the drawing order, from 1.
     draw_order: Option<u8>,
-    /// Removes the accessory and its keys. This cannot be undone.
-    #[serde(default)]
-    delete: bool,
 }
 
 pub(crate) fn edit_accessory(mmd: &mut Mmd, input: &EditAccessory) -> Result<Value> {
@@ -162,11 +154,6 @@ pub(crate) fn edit_accessory(mmd: &mut Mmd, input: &EditAccessory) -> Result<Val
         steps: vec![Step::SelectModel(None), Step::SelectAccessory(input.accessory)],
         ..Run::default()
     };
-    if input.delete {
-        run.steps.extend([Step::Command(473), Step::Frames(1)]);
-        let outcome = mmd.run(run)?;
-        return Ok(with_messages(json!({ "deleted": item.name }), &outcome));
-    }
     run.steps.extend(input.additive.map(|on| Step::Check(477, on)));
     if let Some(to) = input.draw_order {
         let mut steps = reorder(item.draw_order + 1, to, scene.accessories.len())?;

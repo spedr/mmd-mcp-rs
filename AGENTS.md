@@ -33,6 +33,13 @@ small enough to read.
   command for it, and record why in `docs/mmd-9.32.md`.
 - Verify an offset or control ID in a running MMD before relying on it.
 
+## Tool descriptions
+
+- Write for an agent that sees nothing else: what the tool does, what it returns, and
+  which tool to use instead. Give units, ranges and defaults in words.
+- Check every fact and example in a running MMD. Agents copy them.
+- Keep schemas below 5,000 bytes and annotations exact; `docs/design.md` says why.
+
 ## Tests
 
 Keep the suite small. Each test protects behavior that could plausibly break.

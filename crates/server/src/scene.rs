@@ -10,6 +10,9 @@ use crate::keys::{show_accessory, show_camera, show_gravity};
 use crate::mmd::Mmd;
 use crate::{rotation, settings};
 
+/// The type of bones that MMD does not show, such as twist helpers.
+const HIDDEN: u8 = 7;
+
 pub(crate) fn show_model(model: &ModelSummary) -> Value {
     let mut shown = json!({
         "slot": model.slot,
@@ -64,50 +67,60 @@ pub(crate) fn show(scene: &Scene) -> Value {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ModelInput {
-    /// Model slot, as listed by scene.
+pub(crate) struct GetModel {
+    /// Model slot, as listed by `get_scene`.
     model: u8,
+    /// Only names that contain this text, such as "腕" for the arms. Prefer Japanese: many
+    /// models have placeholders for English names.
+    query: Option<String>,
 }
 
-pub(crate) fn model(mmd: &mut Mmd, input: &ModelInput) -> Result<Value> {
+pub(crate) fn model(mmd: &mut Mmd, input: &GetModel) -> Result<Value> {
     let model = mmd.model(input.model)?;
+    let query = input.query.as_deref().unwrap_or_default().to_lowercase();
+    let asked = |names: [&str; 2]| names.iter().any(|name| name.to_lowercase().contains(&query));
     let bones: Vec<Value> = model
         .bones
         .iter()
-        .map(|bone| match bone.kind {
-            7 => json!([bone.name, bone.name_en, "hidden"]),
-            _ => json!([bone.name, bone.name_en]),
-        })
+        .filter(|bone| bone.kind != HIDDEN && asked([&bone.name, &bone.name_en]))
+        .map(|bone| json!([bone.name, bone.name_en]))
         .collect();
     let panels = ["", "brow", "eye", "mouth", "other"];
     let morphs: Vec<Value> = model
         .morphs
         .iter()
+        .filter(|morph| asked([&morph.name, &morph.name_en]))
         .filter_map(|morph| {
             let panel = panels.get(usize::from(morph.panel)).filter(|panel| !panel.is_empty())?;
             Some(json!([morph.name, morph.name_en, panel, morph.weight]))
         })
         .collect();
-    let ik: Vec<Value> = model.ik.iter().map(|ik| json!([ik.name, ik.enabled])).collect();
+    let ik: Vec<Value> = model
+        .ik
+        .iter()
+        .filter(|ik| asked([&ik.name, ""]))
+        .map(|ik| json!([ik.name, ik.enabled]))
+        .collect();
+    let parents = model.outer_parent_bones.iter().filter(|name| asked([name, ""]));
     Ok(json!({
         "name": model.name,
-        "bones [name, english]": bones,
-        "morphs [name, english, panel, current weight]": morphs,
-        "ik [bone, enabled]": ik,
-        "outer_parent_bones": model.outer_parent_bones,
+        "bones": bones,
+        "morphs": morphs,
+        "ik": ik,
+        "outer_parent_bones": parents.collect::<Vec<_>>(),
     }))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PoseInput {
-    /// Model slot, as listed by scene.
+pub(crate) struct GetPose {
+    /// Model slot, as listed by `get_scene`.
     model: u8,
-    /// Japanese bone names; by default every bone that is moved or rotated.
+    /// Japanese names of the bones to return; by default all that are moved or rotated.
     bones: Option<Vec<String>>,
 }
 
-pub(crate) fn pose(mmd: &mut Mmd, input: &PoseInput) -> Result<Value> {
+pub(crate) fn pose(mmd: &mut Mmd, input: &GetPose) -> Result<Value> {
     let mut pose = mmd.pose(input.model)?;
     match &input.bones {
         Some(names) => {

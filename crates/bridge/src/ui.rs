@@ -338,7 +338,7 @@ fn enabled(control: HWND, id: u16) -> Result<(), String> {
 
 fn disabled(what: &str, id: u16) -> String {
     if layout::main().is_some_and(|main| main.flag(state::PLAYING)) {
-        return "MMD is playing; stop it with timeline first".into();
+        return "MMD is playing; stop it with set_timeline first".into();
     }
     format!("MMD has {what} {id} disabled in this state")
 }

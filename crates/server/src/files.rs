@@ -22,12 +22,12 @@ pub(crate) struct Load {
     /// .vpd registers a pose at `frame`; .vsq adds lip-sync; .wav sets the audio;
     /// .bmp, .jpg and .png set the background picture; .avi the background video.
     path: PathBuf,
-    /// Model slot for model motions, poses and lip-sync.
+    /// Slot of the model to load a motion, pose or lip-sync onto.
     model: Option<u8>,
-    /// Frame at which motion or a pose starts, 0 by default.
+    /// Frame at which a motion or pose starts, 0 by default.
     #[serde(default)]
     frame: u32,
-    /// For projects: drop unsaved changes to the current one.
+    /// For projects: drop unsaved changes to the open one.
     #[serde(default)]
     discard_changes: bool,
     /// For projects: what to do about models and accessories that are missing.
@@ -190,7 +190,7 @@ pub(crate) struct Save {
     /// the motion of `model` or of the camera and light, .vpd the pose of `model`
     /// at the current frame. Without a path, saves the open project in place.
     path: Option<PathBuf>,
-    /// Model slot for poses and model motions.
+    /// Slot of the model whose motion or pose to save.
     model: Option<u8>,
     /// Replace an existing file.
     #[serde(default)]

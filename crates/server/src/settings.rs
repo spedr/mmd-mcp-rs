@@ -18,11 +18,11 @@ pub(crate) struct Settings {
     fps_limit: Option<FpsLimit>,
     /// What accessories with a screen texture show.
     screen_capture: Option<ScreenCapture>,
-    /// Width and height of pictures and videos.
+    /// [width, height] of pictures and videos in pixels, 16 to 8192.
     output_size: Option<[u32; 2]>,
-    /// 0 to 2.
+    /// 0 to 2; 1 by default.
     ground_shadow_brightness: Option<f32>,
-    /// Edge color of all models, RGB from 0 to 255.
+    /// Outline color of all models, [red, green, blue] from 0 to 255.
     edge_color: Option<[u8; 3]>,
 }
 
@@ -47,9 +47,9 @@ macro_rules! toggles {
 }
 
 toggles! {
-    /// The coordinate axes and floor grid, which also appear in pictures.
+    /// Shows the coordinate axes and floor grid, also in pictures.
     axes = 215,
-    /// Frame, bone and other details over the viewport.
+    /// Shows the frame, bone and other details over the viewport.
     information = 211,
     ground_shadow = 221,
     transparent_ground_shadow = 254,
@@ -60,13 +60,17 @@ toggles! {
     /// Draws models half transparent while editing.
     translucent_models = 214,
     hide_models = 283,
+    /// Black instead of white.
     black_background = 282,
+    /// Shows the background picture.
     background_image = 233,
+    /// Shows the background video.
     background_video = 216,
     /// Uses the camera and light keys while a model is selected.
     camera_tracking = 247,
-    /// Shows rigid bodies.
+    /// Shows the physics bodies.
     rigid_bodies = 264,
+    /// Stops physics bodies at the ground.
     physics_floor = 285,
     /// Uses the `on_off` physics mode during playback.
     physics_on_off_in_playback = 271,
@@ -115,12 +119,9 @@ choices! {
 choices! {
     ScreenCapture {
         Off = 243,
-        /// The whole screen.
-        Mode1 = 244,
-        /// The background video.
-        Mode2 = 245,
-        /// The background picture.
-        Mode3 = 246,
+        Screen = 244,
+        BackgroundVideo = 245,
+        BackgroundImage = 246,
     }
 }
 
@@ -184,32 +185,29 @@ pub(crate) fn set(mmd: &mut Mmd, input: &Settings) -> Result<Value> {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Timeline {
+pub(crate) struct SetTimeline {
     /// Frame to go to.
     frame: Option<u32>,
-    /// Starts or stops playback.
+    /// True starts playback, false stops it.
     playing: Option<bool>,
+    /// Repeats playback until stopped.
     repeat: Option<bool>,
     /// First frame of playback.
     first: Option<u32>,
     /// Last frame of playback; 0 plays to the end.
     last: Option<u32>,
-    /// Drops pose changes on screen that have no key.
-    #[serde(default)]
-    discard_poses: bool,
 }
 
-pub(crate) fn timeline(mmd: &mut Mmd, input: &Timeline) -> Result<Value> {
+pub(crate) fn timeline(mmd: &mut Mmd, input: &SetTimeline) -> Result<Value> {
     let scene = mmd.scene()?;
     let was_playing = scene.playback.playing;
     let frame = input.frame.filter(|&frame| was_playing || frame != scene.frame);
-    if !was_playing && !input.discard_poses && (frame.is_some() || input.playing == Some(true)) {
+    if !was_playing && (frame.is_some() || input.playing == Some(true)) {
         editable(&scene)?;
     }
     for frame in [input.frame, input.first, input.last].into_iter().flatten() {
         check_frame(frame)?;
     }
-    let frame = frame.or_else(|| input.discard_poses.then_some(scene.frame));
     let mut steps = Vec::new();
     // MMD ignores the other controls during playback.
     let changes = [frame, input.first, input.last].iter().any(Option::is_some);

@@ -31,6 +31,7 @@ fn regression() {
         ("accessory keys", accessory_keys),
         ("bulk edits", bulk_edits),
         ("orders and outer parents", orders_and_outer_parents),
+        ("commands", commands),
         ("motion and pose files", motion_and_pose_files),
         ("projects", projects),
         ("settings", settings),
@@ -73,38 +74,38 @@ fn bone_keys(client: &mut Client, _: &Path) {
     let mut key = center.clone();
     key["bone"] = json!("センター");
     let hair = json!({ "bone": "左髪１", "frame": 30, "physics": false });
-    client.call("timeline", json!({ "frame": 12 }));
-    client.call("write_keys", json!({ "model": 0, "bones": [key, hair] }));
+    client.call("set_timeline", json!({ "frame": 12 }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [key, hair] }));
 
     let query = json!({ "model": 0, "names": ["センター", "左髪１"], "first": 1 });
     let keys = client.call("read_keys", query.clone());
     assert_eq!(keys["bones"][0]["keys"], json!([center]));
     assert_eq!(keys["bones"][1]["keys"][0]["physics"], false);
-    assert_eq!(client.call("scene", json!({}))["frame"], 12, "writing keys moved the timeline");
+    assert_eq!(client.call("get_scene", json!({}))["frame"], 12, "writing keys moved the timeline");
 
-    client.call("timeline", json!({ "frame": 30 }));
-    let pose = client.call("pose", json!({ "model": 0, "bones": ["センター"] }));
+    client.call("set_timeline", json!({ "frame": 30 }));
+    let pose = client.call("get_pose", json!({ "model": 0, "bones": ["センター"] }));
     assert_eq!(pose["bones"][0]["rotation"], center["rotation"]);
     assert_eq!(pose["bones"][0]["world"], json!([1.0, 10.5, -3.0]));
 
     // Fields left out come from the last key before.
     let head = json!({ "bone": "センター", "frame": 40, "position": [0.0, 0.0, 0.0] });
-    client.call("write_keys", json!({ "model": 0, "bones": [head] }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [head] }));
     let keys = client.call("read_keys", json!({ "model": 0, "names": ["センター"], "first": 40 }));
     assert_eq!(keys["bones"][0]["keys"][0]["rotation"], center["rotation"]);
 
-    client.call("action", json!({ "model": 0, "action": { "type": "undo" } }));
-    client.call("action", json!({ "model": 0, "action": { "type": "undo" } }));
+    client.call("run_command", json!({ "command": "undo", "model": 0 }));
+    client.call("run_command", json!({ "command": "undo", "model": 0 }));
     assert_eq!(client.call("read_keys", query)["total"], 0);
 
     let unknown = json!({ "model": 0, "bones": [{ "bone": "nope", "frame": 0 }] });
-    assert!(client.fail("write_keys", unknown).contains("no bone \"nope\""));
+    assert!(client.fail("write_model_keys", unknown).contains("no bone \"nope\""));
 }
 
 fn morph_and_display_keys(client: &mut Client, _: &Path) {
     load(client, MIKU);
     client.call(
-        "write_keys",
+        "write_model_keys",
         json!({
             "model": 0,
             "morphs": [
@@ -146,7 +147,7 @@ fn scene_keys(client: &mut Client, _: &Path) {
     let gravity =
         json!({ "frame": 8, "acceleration": 3.5, "direction": [0.5, -0.5, 0.25], "noise": 7 });
     client.call(
-        "write_keys",
+        "write_scene_keys",
         json!({
             "camera": [wide, { "frame": 9, "follow": follow, "position": [0, 0, -20] }],
             "light": [light], "shadow": [shadow], "gravity": [gravity],
@@ -159,8 +160,8 @@ fn scene_keys(client: &mut Client, _: &Path) {
     assert_eq!(keys["shadow"], json!([shadow]));
     assert_eq!(keys["gravity"], json!([gravity]));
 
-    client.call("timeline", json!({ "frame": 5 }));
-    let shown = client.call("scene", json!({}))["camera"].take();
+    client.call("set_timeline", json!({ "frame": 5 }));
+    let shown = client.call("get_scene", json!({}))["camera"].take();
     for field in ["position", "rotation", "distance", "fov", "perspective"] {
         assert_eq!(shown[field], camera[field], "{field}");
     }
@@ -179,7 +180,7 @@ fn accessory_keys(client: &mut Client, _: &Path) {
     let mut key = held.clone();
     key["accessory"] = json!(0);
     let hidden = json!({ "accessory": 0, "frame": 15, "visible": false, "parent": null });
-    client.call("write_keys", json!({ "accessories": [key, hidden] }));
+    client.call("write_scene_keys", json!({ "accessories": [key, hidden] }));
     let keys = client.call("read_keys", json!({ "accessory": 0, "kinds": ["accessory"] }));
     let keys = &keys["accessories"][0]["keys"];
     assert_eq!(keys[0], held);
@@ -191,7 +192,7 @@ fn accessory_keys(client: &mut Client, _: &Path) {
 fn bulk_edits(client: &mut Client, _: &Path) {
     load(client, MIKU);
     let toe = json!({ "bone": "右足ＩＫ", "frame": 30, "position": [-1.0, 3.0, -2.0] });
-    client.call("write_keys", json!({ "model": 0, "bones": [toe] }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [toe] }));
     let mut edit = |first: u32, operation: Value| {
         let edit = json!({
             "model": 0, "kinds": ["bone"], "first": first, "last": 100, "operation": operation,
@@ -228,7 +229,7 @@ fn bulk_edits(client: &mut Client, _: &Path) {
     load(client, LEEK);
     let scale = json!({ "accessory": 0, "frame": 5, "scale": 2.0 });
     let camera = json!({ "frame": 5, "distance": 20 });
-    client.call("write_keys", json!({ "accessories": [scale], "camera": [camera] }));
+    client.call("write_scene_keys", json!({ "accessories": [scale], "camera": [camera] }));
     let delete = json!({ "accessory": 0, "first": 1, "operation": { "type": "delete" } });
     assert_eq!(client.call("edit_keys", delete)["keys"], 1);
     let keys = client.call("read_keys", json!({ "first": 1 }));
@@ -240,7 +241,7 @@ fn orders_and_outer_parents(client: &mut Client, _: &Path) {
     load(client, HAKU);
     let mut orders = |edit: Value| {
         client.call("edit_model", edit);
-        let scene = client.call("scene", json!({}));
+        let scene = client.call("get_scene", json!({}));
         let models = scene["models"].as_array().unwrap().iter();
         models
             .map(|model| (model["draw_order"].as_u64(), model["calculation_order"].as_u64()))
@@ -258,23 +259,41 @@ fn orders_and_outer_parents(client: &mut Client, _: &Path) {
     let outer = json!({ "frame": 0, "bone": "左足ＩＫ", "parent": toe, "keep_position": true });
     client.call("edit_model", json!({ "model": 0, "outer_parent": outer }));
     let mut place = || {
-        let pose = client.call("pose", json!({ "model": 0, "bones": ["左足ＩＫ"] }));
+        let pose = client.call("get_pose", json!({ "model": 0, "bones": ["左足ＩＫ"] }));
         pose["bones"][0]["world"][1].as_f64().unwrap()
     };
     let before = place();
     let lift = json!({ "bone": "センター", "frame": 0, "position": [0, 5, 0] });
-    client.call("write_keys", json!({ "model": 1, "bones": [lift] }));
+    client.call("write_model_keys", json!({ "model": 1, "bones": [lift] }));
     let mut place = || {
-        let pose = client.call("pose", json!({ "model": 0, "bones": ["左足ＩＫ"] }));
+        let pose = client.call("get_pose", json!({ "model": 0, "bones": ["左足ＩＫ"] }));
         pose["bones"][0]["world"][1].as_f64().unwrap()
     };
     assert!((place() - before - 5.0).abs() < 0.01, "moved from {before} to {}", place());
 }
 
+fn commands(client: &mut Client, _: &Path) {
+    load(client, MIKU);
+    load(client, HAKU);
+    load(client, LEEK);
+    let head = json!({ "bone": "頭", "frame": 5, "rotation": [15, 0, 0] });
+    client.call("write_model_keys", json!({ "model": 1, "bones": [head] }));
+    client.call("run_command", json!({ "command": "insert_frame", "model": 1, "frame": 3 }));
+    let keys = client.call("read_keys", json!({ "model": 1, "names": ["頭"], "first": 1 }));
+    assert_eq!(keys["bones"][0]["keys"][0]["frame"], 6);
+    client.call("run_command", json!({ "command": "reset_physics" }));
+    client.call("run_command", json!({ "command": "delete_accessory", "accessory": 0 }));
+    client.call("run_command", json!({ "command": "delete_model", "model": 0 }));
+    let scene = client.call("get_scene", json!({}));
+    assert_eq!(scene["accessories"], json!([]));
+    assert_eq!(scene["models"].as_array().unwrap().len(), 1);
+    assert_eq!(scene["models"][0]["slot"], 1, "deleting a model moved another");
+}
+
 fn motion_and_pose_files(client: &mut Client, folder: &Path) {
     load(client, MIKU);
     let nod = json!({ "bone": "頭", "frame": 20, "rotation": [15.0, 0.0, 0.0] });
-    client.call("write_keys", json!({ "model": 0, "bones": [nod] }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [nod] }));
     let path = folder.join("nod.vmd");
     client.call("save", json!({ "path": path, "model": 0 }));
     assert!(client.fail("save", json!({ "path": path, "model": 0 })).contains("already exists"));
@@ -302,7 +321,7 @@ fn projects(client: &mut Client, folder: &Path) {
     assert!(client.fail("load", json!({ "path": path })).contains("does not exist"));
     client.call("save", json!({ "path": path }));
     client.call("save", json!({}));
-    assert_eq!(client.call("scene", json!({}))["modified"], false);
+    assert_eq!(client.call("get_scene", json!({}))["modified"], false);
     fs::rename(&copy, &moved).unwrap();
 
     let error = client.fail("load", json!({ "path": path }));
@@ -318,26 +337,26 @@ fn projects(client: &mut Client, folder: &Path) {
 }
 
 fn settings(client: &mut Client, _: &Path) {
-    let before = client.call("scene", json!({}))["settings"].take();
+    let before = client.call("get_scene", json!({}))["settings"].take();
     let changes = json!({
         "axes": false, "physics": "always", "fps_limit": "none", "output_size": [320, 240],
         "ground_shadow_brightness": 0.5, "edge_color": [1, 2, 3],
     });
-    let after = client.call("settings", changes.clone());
+    let after = client.call("change_settings", changes.clone());
     for (name, value) in changes.as_object().unwrap() {
         assert_eq!(&after[name], value, "{name}");
     }
-    assert_eq!(client.call("settings", before.clone()), before);
+    assert_eq!(client.call("change_settings", before.clone()), before);
 }
 
 fn playback(client: &mut Client, _: &Path) {
     load(client, MIKU);
-    client.call("timeline", json!({ "first": 10, "last": 300, "playing": true }));
-    let frame = client.call("scene", json!({}))["frame"].as_u64().unwrap();
+    client.call("set_timeline", json!({ "first": 10, "last": 300, "playing": true }));
+    let frame = client.call("get_scene", json!({}))["frame"].as_u64().unwrap();
     std::thread::sleep(Duration::from_millis(300));
-    let later = client.call("scene", json!({}))["frame"].as_u64().unwrap();
+    let later = client.call("get_scene", json!({}))["frame"].as_u64().unwrap();
     assert!(frame >= 10 && later > frame, "played from {frame} to {later}");
-    let stopped = client.call("timeline", json!({ "playing": false, "frame": 3 }));
+    let stopped = client.call("set_timeline", json!({ "playing": false, "frame": 3 }));
     assert_eq!((&stopped["frame"], &stopped["playback"]["playing"]), (&json!(3), &json!(false)));
 }
 
@@ -348,12 +367,12 @@ fn picture(block: &Value) -> RgbImage {
 
 fn pictures(client: &mut Client, folder: &Path) {
     load(client, MIKU);
-    client.call("settings", json!({ "axes": false, "output_size": [640, 360] }));
+    client.call("change_settings", json!({ "axes": false, "output_size": [640, 360] }));
     let away = json!({ "frame": 10, "position": [500, 0, 0] });
-    client.call("write_keys", json!({ "camera": [away] }));
+    client.call("write_scene_keys", json!({ "camera": [away] }));
     // A selected model must not keep the camera keys from applying.
     client.call(
-        "write_keys",
+        "write_model_keys",
         json!({ "model": 0, "morphs": [{ "morph": "あ", "frame": 0, "weight": 1 }] }),
     );
     let blocks = client.blocks("capture", json!({ "frames": [0, 10], "max_width": 320 }));
@@ -373,16 +392,16 @@ fn pictures(client: &mut Client, folder: &Path) {
 
 fn video(client: &mut Client, folder: &Path) {
     load(client, MIKU);
-    client.call("settings", json!({ "output_size": [320, 240] }));
+    client.call("change_settings", json!({ "output_size": [320, 240] }));
     let path = folder.join("video.avi");
     let error = client.fail("export_video", json!({ "path": path, "last": 9, "codec": "nope" }));
     assert!(error.contains("AVI Raw"), "{error}");
     let started =
         client.call("export_video", json!({ "path": path, "last": 60, "wait_seconds": 0 }));
     assert_eq!(started["recording"], true);
-    assert!(client.fail("timeline", json!({ "frame": 1 })).contains("recording"));
+    assert!(client.fail("set_timeline", json!({ "frame": 1 })).contains("recording"));
     let deadline = Instant::now() + Duration::from_secs(30);
-    while client.call("scene", json!({}))["recording"] == true {
+    while client.call("get_scene", json!({}))["recording"] == true {
         assert!(Instant::now() < deadline, "the export did not end");
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -394,18 +413,18 @@ fn pose_by_hand(client: &mut Client) {
     load(client, MIKU);
     let head =
         |frame, degrees| json!({ "bone": "頭", "frame": frame, "rotation": [degrees, 0, 0] });
-    client.call("write_keys", json!({ "model": 0, "bones": [head(0, 15), head(20, 40)] }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [head(0, 15), head(20, 40)] }));
     let user = User::of(client.mmd());
     user.press(user::SELECT_ALL_BONES);
     user.press(user::COPY_POSE);
-    client.call("timeline", json!({ "frame": 20 }));
+    client.call("set_timeline", json!({ "frame": 20 }));
     user.press(user::SELECT_ALL_BONES);
     user.press(user::PASTE_POSE);
     assert!(posed(client), "the pose was not pasted");
 }
 
 fn posed(client: &mut Client) -> bool {
-    client.call("scene", json!({}))["models"][0]["unregistered_pose"] == true
+    client.call("get_scene", json!({}))["models"][0]["unregistered_pose"] == true
 }
 
 fn unregistered_poses(client: &mut Client, _: &Path) {
@@ -413,47 +432,50 @@ fn unregistered_poses(client: &mut Client, _: &Path) {
     client.blocks("capture", json!({}));
     client.blocks("capture", json!({ "view": "window" }));
     load(client, LEEK);
-    client.call("settings", json!({ "axes": false }));
+    client.call("change_settings", json!({ "axes": false }));
     let camera = json!({ "camera": [{ "frame": 5, "distance": 20 }] });
     let delete = json!({ "model": 0, "first": 1, "operation": { "type": "delete" } });
     for (tool, arguments) in [
         ("capture", json!({ "frames": [0] })),
-        ("timeline", json!({ "frame": 0 })),
-        ("timeline", json!({ "playing": true })),
-        ("write_keys", camera.clone()),
+        ("set_timeline", json!({ "frame": 0 })),
+        ("set_timeline", json!({ "playing": true })),
+        ("write_scene_keys", camera.clone()),
         ("edit_keys", delete),
-        ("action", json!({ "model": 0, "action": { "type": "undo" } })),
-        ("action", json!({ "action": { "type": "new_project" } })),
+        ("run_command", json!({ "command": "undo", "model": 0 })),
+        ("run_command", json!({ "command": "new_project" })),
     ] {
         client.fail(tool, arguments);
         assert!(posed(client), "{tool} dropped the pose");
     }
-    client.call("action", json!({ "model": 0, "action": { "type": "register_pose" } }));
+    client.call("run_command", json!({ "command": "register_pose", "model": 0 }));
     let query = json!({ "model": 0, "names": ["頭"], "first": 20 });
     let keys = client.call("read_keys", query);
     assert_eq!(keys["bones"][0]["keys"][0]["rotation"], json!([15.0, 0.0, 0.0]));
-    client.call("write_keys", camera);
+    client.call("write_scene_keys", camera);
 
     client.new_project();
     pose_by_hand(client);
-    client.call("timeline", json!({ "discard_poses": true }));
+    client.call("run_command", json!({ "command": "discard_poses" }));
     assert!(!posed(client));
 }
 
 fn failed_edits(client: &mut Client, _: &Path) {
     load(client, MIKU);
-    client.call("timeline", json!({ "frame": 12 }));
-    let head = json!({ "bone": "頭", "frame": 5, "rotation": [15, 0, 0] });
-    let camera = json!({ "frame": 5, "follow": { "model": 0, "bone": "nope" } });
-    let error =
-        client.fail("write_keys", json!({ "model": 0, "bones": [head], "camera": [camera] }));
+    client.call("set_timeline", json!({ "frame": 12 }));
+    let near = json!({ "frame": 5, "distance": 20 });
+    let lost = json!({ "frame": 6, "follow": { "model": 0, "bone": "nope" } });
+    let error = client.fail("write_scene_keys", json!({ "camera": [near, lost] }));
     assert!(error.contains("no visible bone \"nope\""), "{error}");
-    assert_eq!(client.call("read_keys", json!({ "model": 0, "first": 1 }))["total"], 0);
+    assert_eq!(client.call("read_keys", json!({ "first": 1 }))["total"], 0);
 
     let copy = json!({ "type": "copy", "to_frame": 90 });
     let copy = json!({ "model": 0, "first": 500, "last": 600, "operation": copy });
     assert!(client.fail("edit_keys", copy).contains("no keys match"));
-    assert_eq!(client.call("scene", json!({}))["frame"], 12, "a failed edit moved the timeline");
+    assert_eq!(
+        client.call("get_scene", json!({}))["frame"],
+        12,
+        "a failed edit moved the timeline"
+    );
 }
 
 fn failed_saves(client: &mut Client, folder: &Path) {
@@ -461,7 +483,7 @@ fn failed_saves(client: &mut Client, folder: &Path) {
     let path = folder.join("locked.pmm");
     client.call("save", json!({ "path": path }));
     let head = json!({ "bone": "頭", "frame": 5, "rotation": [15, 0, 0] });
-    client.call("write_keys", json!({ "model": 0, "bones": [head] }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [head] }));
     let mut permissions = fs::metadata(&path).unwrap().permissions();
     permissions.set_readonly(true);
     fs::set_permissions(&path, permissions.clone()).unwrap();
@@ -470,7 +492,7 @@ fn failed_saves(client: &mut Client, folder: &Path) {
     permissions.set_readonly(false);
     fs::set_permissions(&path, permissions).unwrap();
     assert!(error.contains("did not write"), "{error}");
-    assert_eq!(client.call("scene", json!({}))["modified"], true, "the work counts as saved");
+    assert_eq!(client.call("get_scene", json!({}))["modified"], true, "the work counts as saved");
     client.call("save", json!({}));
 }
 
@@ -486,13 +508,13 @@ fn damaged_files(client: &mut Client, folder: &Path) {
     let path = folder.join("garbage.pmm");
     fs::write(&path, "garbage").unwrap();
     client.fail("load", json!({ "path": path, "discard_changes": true }));
-    assert_eq!(client.call("scene", json!({}))["models"].as_array().unwrap().len(), 1);
+    assert_eq!(client.call("get_scene", json!({}))["models"].as_array().unwrap().len(), 1);
 }
 
 fn input_during_a_run(client: &mut Client, _: &Path) {
     load(client, MIKU);
     let head = json!({ "bone": "頭", "frame": 5, "rotation": [15, 0, 0] });
-    client.call("write_keys", json!({ "model": 0, "bones": [head] }));
+    client.call("write_model_keys", json!({ "model": 0, "bones": [head] }));
     let user = User::of(client.mmd());
     let closing = std::thread::spawn(move || {
         // Often enough that some land while a run waits for a frame.
@@ -505,29 +527,29 @@ fn input_during_a_run(client: &mut Client, _: &Path) {
     let frames: Vec<u32> = (0..16).collect();
     client.blocks("capture", json!({ "frames": frames, "max_width": 64 }));
     assert!(closing.join().unwrap(), "MMD did not ask before closing");
-    client.call("scene", json!({}));
+    client.call("get_scene", json!({}));
 }
 
 fn open_dialogs(client: &mut Client, _: &Path) {
     let user = User::of(client.mmd());
     user.choose(user::OUTPUT_SIZE);
-    let error = client.fail("scene", json!({}));
+    let error = client.fail("get_scene", json!({}));
     assert!(error.contains("waiting for someone to close"), "{error}");
     let started = Instant::now();
     client.fail("launch", json!({}));
     assert!(started.elapsed() < Duration::from_secs(5), "launch kept retrying");
     assert!(user.cancel_dialog());
-    client.call("scene", json!({}));
+    client.call("get_scene", json!({}));
 }
 
 /// A tool window does not stop MMD, but is a dialog that belongs to a busy thread.
 fn open_tool_windows(client: &mut Client, _: &Path) {
     let user = User::of(client.mmd());
     user.choose(user::GROUND_SHADOW);
-    client.call("scene", json!({}));
+    client.call("get_scene", json!({}));
     let busy = std::thread::spawn(move || user.freeze(Duration::from_millis(1500)));
     std::thread::sleep(Duration::from_millis(100));
-    client.call("scene", json!({}));
+    client.call("get_scene", json!({}));
     busy.join().unwrap();
     assert!(user.cancel_dialog());
 }

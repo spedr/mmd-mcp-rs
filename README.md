@@ -43,20 +43,21 @@ MMD runs as administrator, the server must too.
 | Tool | Purpose |
 | --- | --- |
 | `launch` | Start MMD, or attach to a running one |
-| `scene` | Models, accessories, camera, light, playback, files and settings |
-| `model` | A model's bones, morphs, IK and outer parent bones |
-| `pose` | Bone offsets, rotations and world positions at the current frame |
+| `get_scene` | Models, accessories, camera, light, playback, files and settings |
+| `get_model` | Find a model's bones, morphs, IK and outer parent bones by name |
+| `get_pose` | Bone offsets, rotations and world positions at the current frame |
 | `read_keys` | Read timeline keys |
-| `write_keys` | Write bone, morph, display, IK, camera, light, shadow, gravity and accessory keys |
+| `write_model_keys` | Write bone, morph, visibility and IK keys |
+| `write_scene_keys` | Write camera, light, shadow, gravity and accessory keys |
 | `edit_keys` | Delete, copy, mirror, transform or retime keys in bulk |
 | `load` | Projects, models, accessories, motions, poses, lip-sync, audio and backgrounds |
 | `save` | Projects, motions and poses |
-| `timeline` | Current frame and playback |
-| `settings` | Display, physics, frame rate and output settings |
-| `edit_model`, `edit_accessory` | Order, edge, blending, outer parents, deletion |
+| `set_timeline` | Current frame and playback |
+| `change_settings` | Display, physics, frame rate and output settings |
+| `edit_model`, `edit_accessory` | Order, edge, blending and outer parents |
 | `capture` | Pictures of the scene or of the MMD window |
 | `export_video` | AVI export with any installed codec |
-| `action` | Undo, redo, new project, pose registration, physics reset, frame insertion and other commands |
+| `run_command` | Undo, new project, deletion, pose registration, frame insertion and more |
 
 Positions are in MMD units, rotations in the degrees MMD's panels show, and time
 in frames at 30 per second.

@@ -24,23 +24,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, PW_RE
 use crate::files::{extension, output};
 use crate::mmd::{Mmd, check_frame, editable, go_to};
 
-const DEFAULT_WIDTH: u32 = 960;
+const DEFAULT_WIDTH: u32 = 768;
 const MAX_FRAMES: usize = 16;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Capture {
-    /// Frames to capture, at most 16; the current frame by default.
+    /// Frames to show, at most 16; the current frame by default.
     #[serde(default)]
     frames: Vec<u32>,
     #[serde(default)]
     view: View,
-    /// Also saves the full-size picture here (.png, .bmp or .jpg). One frame only.
+    /// Also saves the picture at full size in this new file (.png, .bmp or .jpg). One
+    /// frame only.
     path: Option<PathBuf>,
-    /// Replace an existing file.
-    #[serde(default)]
-    overwrite: bool,
-    /// Widest picture to return, 960 by default. Larger ones are scaled down.
+    /// Width in pixels to scale larger pictures down to, 768 by default.
     max_width: Option<u32>,
 }
 
@@ -58,7 +56,7 @@ enum View {
 pub(crate) fn capture(mmd: &mut Mmd, input: &Capture) -> Result<Vec<(u32, Vec<u8>)>> {
     ensure!(input.frames.len() <= MAX_FRAMES, "capture takes at most {MAX_FRAMES} frames");
     ensure!(input.path.is_none() || input.frames.len() < 2, "`path` works with one frame only");
-    let path = input.path.as_ref().map(|path| output(path, input.overwrite)).transpose()?;
+    let path = input.path.as_ref().map(|path| output(path, false)).transpose()?;
     let scene = mmd.scene()?;
     let current = [scene.frame];
     let frames = if input.frames.is_empty() { &current[..] } else { &input.frames };
@@ -172,19 +170,19 @@ pub(crate) struct ExportVideo {
     first: u32,
     /// Last frame, inclusive.
     last: u32,
-    /// 30 by default, which matches MMD's frames.
+    /// Frames per second of the video, 1 to 240; 30 by default, as in the timeline.
     fps: Option<f32>,
     /// Part of a codec name; "AVI Raw" (uncompressed) by default. An unknown name
     /// fails with the list of installed codecs.
     codec: Option<String>,
-    /// Includes the audio.
+    /// Includes the project's audio.
     #[serde(default)]
     audio: bool,
     /// Replace an existing file.
     #[serde(default)]
     overwrite: bool,
-    /// How long to wait for the export, 20 seconds by default; other tools wait too. It
-    /// goes on after that, and scene shows `recording` until it ends.
+    /// How long to wait for the export to end, 20 by default and at most 45. Other tools
+    /// wait too.
     wait_seconds: Option<u64>,
 }
 
@@ -216,6 +214,7 @@ pub(crate) fn export_video(mmd: &mut Mmd, input: &ExportVideo) -> Result<Value> 
         color: None,
     })?;
     let started = Instant::now();
+    ensure!(input.wait_seconds.is_none_or(|wait| wait <= 45), "wait_seconds goes up to 45");
     let wait = Duration::from_secs(input.wait_seconds.unwrap_or(20));
     let mut scene = mmd.scene()?;
     ensure!(scene.recording, "MMD did not start the export: {}", outcome.messages.join(" / "));

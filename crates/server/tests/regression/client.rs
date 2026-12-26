@@ -62,7 +62,7 @@ impl Client {
         let open = Command::new("tasklist").args(filter).output().unwrap();
         let open = String::from_utf8_lossy(&open.stdout).contains("MikuMikuDance");
         assert!(!open, "close MMD before running these tests");
-        let error = self.fail("scene", json!({}));
+        let error = self.fail("get_scene", json!({}));
         assert!(error.contains("use the launch tool"), "{error}");
         let scene = self.call("launch", json!({}));
         self.mmd = Some(scene["pid"].as_u64().unwrap() as u32);
@@ -118,8 +118,7 @@ impl Client {
     }
 
     pub(crate) fn new_project(&mut self) {
-        let action = json!({ "type": "new_project", "discard_changes": true });
-        self.call("action", json!({ "action": action }));
+        self.call("run_command", json!({ "command": "new_project", "discard_changes": true }));
     }
 }
 

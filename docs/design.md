@@ -76,6 +76,25 @@ in their panels, and the bone that a camera key follows is set in memory.
 MMD matches bones and morphs in motion files by the first 15 bytes of their name,
 so the server refuses names that would hit another bone.
 
+## Tools
+
+Agents only know what the tool list tells them, and pay for it in every
+conversation. The conventions come from Codex, Blender MCP, Playwright MCP and
+GitHub's MCP server:
+
+- Names start with a verb. Descriptions say what comes back and which other tool to
+  use instead; fields give their unit, range and default in words, because some
+  clients drop keywords such as `minimum` and `default`.
+- A schema stays below 5,000 bytes. Codex strips all descriptions from larger ones,
+  and then their definitions. `schema.rs` removes what the generator repeats, and a
+  test enforces the limit.
+- Annotations are exact. Codex asks for approval unless a tool is read-only, or is
+  neither destructive nor open-world. Deletion is therefore in `run_command`, not in
+  the edit tools, and `capture` never replaces a file.
+- A parameter that would be ignored is an error.
+- Descriptions belong on the tool or its fields. Those on input types are lost.
+- Waits end after 45 seconds, before clients give up on the call.
+
 ## Limits
 
 - One request runs at a time.
