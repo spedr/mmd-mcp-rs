@@ -1,0 +1,33 @@
+[package]
+name = "mmd-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+base64 = "0.23.1"
+encoding_rs.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp"] }
+mmd-protocol.workspace = true
+rmcp = { version = "3.17.0", features = ["transport-io"] }
+schemars = "1.2.3"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11.3"
+tokio = { version = "1.55.0", features = ["macros", "rt", "io-std"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes",
+    "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
+] }
+
+# Drives a real MMD, so `cargo test` skips it: run it with `--test regression`.
+[[test]]
+name = "regression"
+path = "tests/regression/main.rs"
+test = false
+
+[lints]
+workspace = true
