@@ -1,0 +1,30 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CARGO_ABOUT: 0.9.3
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag names this version
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - run: ./scripts/check.sh
+      - name: Install cargo-about
+        run: |
+          name="cargo-about-$CARGO_ABOUT-x86_64-pc-windows-msvc"
+          gh release download "$CARGO_ABOUT" --repo EmbarkStudios/cargo-about --pattern "$name.tar.gz"
+          tar -xzf "$name.tar.gz" --strip-components 1 -C ~/.cargo/bin "$name/cargo-about.exe"
+      - run: ./scripts/package.sh
+      - run: gh release create "$GITHUB_REF_NAME" target/dist/*.zip --draft --verify-tag --title "$GITHUB_REF_NAME"

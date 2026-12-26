@@ -1,81 +1,65 @@
 # mmd-mcp
 
-An MCP server that lets AI agents drive MikuMikuDance: load models and motions,
-write keys, set up cameras and lights, take pictures and export videos.
+English | [日本語](https://github.com/spedr/mmd-mcp-rs/blob/main/README.ja.md)
 
-It loads a small DLL into MMD and works from there, on MMD's own UI thread. Files
-load without a dialog ever appearing, thousands of keys are written in one call,
-and undo, validation and the timeline on screen stay MMD's own.
+An MCP server for MikuMikuDance. AI agents can load models and motions, write
+keyframes, take pictures and export videos. It runs inside MMD, so no dialogs pop up
+and MMD stays usable while the agent works.
 
-## Requirements
+## Install
 
-- Windows x64
-- MikuMikuDance **9.32 x64** (`MikuMikuDance_v932x64`). Other builds are refused,
-  since the bridge depends on this one's memory layout.
-- Rust, to build
+You need 64-bit Windows and [MikuMikuDance](https://sites.google.com/view/vpvp/)
+**9.32 x64**. No other version works.
 
-## Setup
-
-```sh
-cargo build --release
-```
-
-This makes `target/release/mmd-mcp.exe` and `mmd_bridge.dll`. Keep them in the
-same folder. Then register the server with your MCP client, passing the path to
-MMD so that it can start it:
+1. Extract the zip from the
+   [latest release](https://github.com/spedr/mmd-mcp-rs/releases/latest). Keep both
+   files in the same folder.
+2. Add the server to your MCP client, with your own paths:
 
 ```json
 {
   "mcpServers": {
     "mmd": {
-      "command": "C:\\path\\to\\mmd-mcp.exe",
-      "args": ["C:\\path\\to\\MikuMikuDance_v932x64\\MikuMikuDance.exe"]
+      "command": "C:\\mmd-mcp\\mmd-mcp.exe",
+      "args": ["C:\\MikuMikuDance_v932x64\\MikuMikuDance.exe"]
     }
   }
 }
 ```
 
-An MMD that is already open is used as it is, with whatever is loaded in it. If
-MMD runs as administrator, the server must too.
+Or in Claude Code:
+
+```powershell
+claude mcp add --scope user mmd "C:\mmd-mcp\mmd-mcp.exe" "C:\MikuMikuDance_v932x64\MikuMikuDance.exe"
+```
+
+Then ask for something: "Load Miku from UserFile\Model, make her nod twice, and show
+me pictures." If MMD is already open, the agent works in that window.
 
 ## Tools
 
-| Tool | Purpose |
-| --- | --- |
-| `launch` | Start MMD, or attach to a running one |
-| `get_scene` | Models, accessories, camera, light, playback, files and settings |
-| `get_model` | Find a model's bones, morphs, IK and outer parent bones by name |
-| `get_pose` | Bone offsets, rotations and world positions at the current frame |
-| `read_keys` | Read timeline keys |
-| `write_model_keys` | Write bone, morph, visibility and IK keys |
-| `write_scene_keys` | Write camera, light, shadow, gravity and accessory keys |
-| `edit_keys` | Delete, copy, mirror, transform or retime keys in bulk |
-| `load` | Projects, models, accessories, motions, poses, lip-sync, audio and backgrounds |
-| `save` | Projects, motions and poses |
-| `set_timeline` | Current frame and playback |
-| `change_settings` | Display, physics, frame rate and output settings |
-| `edit_model`, `edit_accessory` | Order, edge, blending and outer parents |
-| `capture` | Pictures of the scene or of the MMD window |
-| `export_video` | AVI export with any installed codec |
-| `run_command` | Undo, new project, deletion, pose registration, frame insertion and more |
+- **Look**: `get_scene`, `get_model`, `get_pose`, `read_keys`, `capture`
+- **Animate**: `write_model_keys`, `write_scene_keys`, `edit_keys`
+- **Files**: `load`, `save`, `export_video`
+- **MMD**: `launch`, `set_timeline`, `change_settings`, `edit_model`, `edit_accessory`,
+  `run_command`
 
-Positions are in MMD units, rotations in the degrees MMD's panels show, and time
-in frames at 30 per second.
+MikuMikuEffect is untested.
 
-Not covered: Kinect capture, window layout, and MMD's model authoring menu (English
-names, toon textures, physics bodies). MikuMikuEffect is untested.
+## Good to know
 
-## Safety
+- Save first. MMD cannot undo camera, light, gravity or accessory keyframes.
+- Files are not overwritten, and unsaved changes are not dropped, unless the agent
+  explicitly says so.
+- If MMD runs as administrator, your MCP client must too.
+- The server loads `mmd_bridge.dll` into MMD, and the files are not signed. Security
+  software may object.
 
-- The server never replaces a file, or drops unsaved changes, unless told to. That
-  includes a pose you have changed on screen but not registered.
-- Model, motion and pose files are checked before loading, since a damaged one can
-  crash MMD.
-- MMD's yes/no questions are accepted, and their text is returned to the agent.
-- You can keep using MMD. Dialogs that you open are yours to answer; tools report
-  them or wait for them.
-- MMD closes the open project before it reads another. If that one fails to load,
-  nothing is left open.
+## Build
 
-See [docs/design.md](docs/design.md) for how it works and [AGENTS.md](AGENTS.md)
-for development.
+`cargo build --release` puts both files in `target\release`. See
+[how it works](https://github.com/spedr/mmd-mcp-rs/blob/main/docs/design.md) and
+[how to contribute](https://github.com/spedr/mmd-mcp-rs/blob/main/AGENTS.md).
+
+[MIT license](https://github.com/spedr/mmd-mcp-rs/blob/main/LICENSE). Unofficial; MMD is
+not included.

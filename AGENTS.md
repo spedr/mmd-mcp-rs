@@ -16,10 +16,12 @@ small enough to read.
   motion files.
 - `docs/design.md`: how it works and why. `docs/mmd-9.32.md`: what we know about
   MMD's internals. Update both with the code they describe.
+- `README.md`: for people who use the server. `README.ja.md` is its translation; change
+  them together.
 
 ## Code
 
-- This project is unreleased. Change APIs freely, update every caller, and
+- Before 1.0, change APIs freely, update every caller, and
   delete what you replace. No compatibility shims, legacy fallbacks or checks
   for impossible states.
 - Validate untrusted input where it enters; trust the types after that.
@@ -61,3 +63,13 @@ started.
 
 Run `./scripts/check.sh` before finishing any change. If a lint is wrong for a
 line, use `#[expect(lint, reason = "...")]` there.
+
+## Releases
+
+1. Set `version` in `Cargo.toml`, run the checks and the regression suite, and push.
+2. Push a tag such as `v0.1.0`. The release workflow builds the zip and attaches it to
+   a draft release.
+3. Download that zip, try it with MMD, then write the notes and publish the draft.
+
+`./scripts/package.sh` builds the same zip in `target/dist`. It needs `cargo-about`,
+which collects the licenses of the dependencies.
