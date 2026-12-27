@@ -1,4 +1,4 @@
-//! The in-process half of `mmd-mcp`: a DLL loaded into `MikuMikuDance` 9.32 x64.
+//! The in-process half of `mmd-mcp-rs`: a DLL loaded into `MikuMikuDance` 9.32 x64.
 //!
 //! A pipe thread queues requests, and the UI thread serves them between frames.
 //! Edits go through MMD's own command handlers, with dialogs answered in

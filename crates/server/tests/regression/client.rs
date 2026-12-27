@@ -37,7 +37,7 @@ fn build_bridge() {
 impl Client {
     pub(crate) fn start() -> Self {
         build_bridge();
-        let mut server = Command::new(env!("CARGO_BIN_EXE_mmd-mcp"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_mmd-mcp-rs"))
             .arg(mmd_exe())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

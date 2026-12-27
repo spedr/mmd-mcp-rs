@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-light.svg" alt="mmd-mcp" width="440">
+    <img src="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-light.svg" alt="mmd-mcp-rs" width="440">
   </picture>
 </h1>
 
@@ -11,7 +11,7 @@
 
 モデルやモーションの読み込み、キーフレームの登録、画像の撮影、動画の出力に対応しています。MMD の内部で動作します。
 
-- **高速**: 初音ミクの読み込みは約 0.5 秒、1,000 個のキーフレームの登録は約 0.15 秒です。
+- **高速**: モデルの読み込みは約 0.5 秒、1,000 個のキーフレームの登録は約 0.15 秒です。
 - **手軽**: 必要なのは 2 つのファイルだけです。ダイアログの操作は不要で、エージェントの作業中も MMD を使えます。
 
 ## インストール
@@ -25,7 +25,7 @@
 {
   "mcpServers": {
     "mmd": {
-      "command": "C:\\mmd-mcp\\mmd-mcp.exe",
+      "command": "C:\\mmd-mcp-rs\\mmd-mcp-rs.exe",
       "args": ["C:\\MikuMikuDance_v932x64\\MikuMikuDance.exe"]
     }
   }
@@ -35,7 +35,7 @@
 Claude Code の場合:
 
 ```powershell
-claude mcp add --scope user mmd "C:\mmd-mcp\mmd-mcp.exe" "C:\MikuMikuDance_v932x64\MikuMikuDance.exe"
+claude mcp add --scope user mmd "C:\mmd-mcp-rs\mmd-mcp-rs.exe" "C:\MikuMikuDance_v932x64\MikuMikuDance.exe"
 ```
 
 あとはエージェントに頼むだけです。例:「UserFile\Model のミクを読み込んで、2 回うなずかせて、画像を見せて」。MMD がすでに開いている場合は、そのウィンドウで作業します。

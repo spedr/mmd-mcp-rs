@@ -358,7 +358,7 @@ static ROUTER: LazyLock<ToolRouter<Server>> =
 )]
 impl ServerHandler for Server {}
 
-/// Usage: `mmd-mcp [path to MikuMikuDance.exe]`. The path is needed to start MMD, not
+/// Usage: `mmd-mcp-rs [path to MikuMikuDance.exe]`. The path is needed to start MMD, not
 /// to attach to a running one.
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {

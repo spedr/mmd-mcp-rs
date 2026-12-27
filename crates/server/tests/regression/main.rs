@@ -49,7 +49,7 @@ fn regression() {
         ("open dialogs", open_dialogs),
         ("open tool windows", open_tool_windows),
     ];
-    let folder = std::env::temp_dir().join(format!("mmd-mcp-regression-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("mmd-mcp-rs-regression-{}", std::process::id()));
     fs::create_dir(&folder).unwrap();
     let mut client = Client::start();
     client.launch();

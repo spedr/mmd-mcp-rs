@@ -1,5 +1,5 @@
 [package]
-name = "mmd-mcp"
+name = "mmd-mcp-rs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

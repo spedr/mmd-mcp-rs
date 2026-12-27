@@ -1,7 +1,7 @@
 # Design
 
 ```
-MCP client --stdio--> mmd-mcp.exe --named pipe--> mmd_bridge.dll (in MMD) --> MMD's UI thread
+MCP client --stdio--> mmd-mcp-rs.exe --named pipe--> mmd_bridge.dll (in MMD) --> MMD's UI thread
 ```
 
 ## Why in process
@@ -15,7 +15,7 @@ call, a dialog is a value to fill in, and state is a memory read.
 
 The server checks the SHA-256 of the running executable against the supported
 build, then loads the bridge with `CreateRemoteThread(LoadLibraryW)`. It loads a
-copy named after the DLL's own hash from `%TEMP%\mmd-mcp`, so a loaded bridge
+copy named after the DLL's own hash from `%TEMP%\mmd-mcp-rs`, so a loaded bridge
 never blocks a build, and the hash in the pipe name makes sure that a server only
 talks to the bridge it was built with. The bridge stays loaded until MMD exits.
 

@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-dark.svg">
-    <img src="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-light.svg" alt="mmd-mcp" width="440">
+    <img src="https://raw.githubusercontent.com/spedr/mmd-mcp-rs/main/docs/assets/logo-light.svg" alt="mmd-mcp-rs" width="440">
   </picture>
 </h1>
 
@@ -12,7 +12,7 @@ English | [日本語](https://github.com/spedr/mmd-mcp-rs/blob/main/README.ja.md
 Agents can load models and motions, write keyframes, take pictures and export videos.
 The server runs inside MMD:
 
-- **Fast**: Miku loads in about half a second, and 1,000 keyframes are written in 0.15.
+- **Fast**: models load in about half a second, and 1,000 keyframes are written in 0.15.
 - **Low friction**: no dialogs to click through, nothing to install besides two files,
   and MMD stays usable while the agent works.
 
@@ -30,7 +30,7 @@ You need 64-bit Windows and [MikuMikuDance](https://sites.google.com/view/vpvp/)
 {
   "mcpServers": {
     "mmd": {
-      "command": "C:\\mmd-mcp\\mmd-mcp.exe",
+      "command": "C:\\mmd-mcp-rs\\mmd-mcp-rs.exe",
       "args": ["C:\\MikuMikuDance_v932x64\\MikuMikuDance.exe"]
     }
   }
@@ -40,7 +40,7 @@ You need 64-bit Windows and [MikuMikuDance](https://sites.google.com/view/vpvp/)
 Or in Claude Code:
 
 ```powershell
-claude mcp add --scope user mmd "C:\mmd-mcp\mmd-mcp.exe" "C:\MikuMikuDance_v932x64\MikuMikuDance.exe"
+claude mcp add --scope user mmd "C:\mmd-mcp-rs\mmd-mcp-rs.exe" "C:\MikuMikuDance_v932x64\MikuMikuDance.exe"
 ```
 
 Then ask for something: "Load Miku from UserFile\Model, make her nod twice, and show

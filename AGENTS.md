@@ -1,4 +1,4 @@
-# mmd-mcp
+# mmd-mcp-rs
 
 An MCP server that drives MikuMikuDance 9.32 x64 from the inside: no visible
 dialogs, no synthetic input, and MMD stays usable by the person in front of it.
@@ -12,7 +12,7 @@ small enough to read.
 - `crates/protocol`: messages between the two halves.
 - `crates/bridge`: the DLL that runs inside MMD. Only mechanism: read state, run
   UI steps, answer dialogs.
-- `crates/server`: the `mmd-mcp` executable. Policy: tools, validation, units,
+- `crates/server`: the `mmd-mcp-rs` executable. Policy: tools, validation, units,
   motion files.
 - `docs/design.md`: how it works and why. `docs/mmd-9.32.md`: what we know about
   MMD's internals. Update both with the code they describe.
