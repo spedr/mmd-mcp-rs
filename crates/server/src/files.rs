@@ -11,8 +11,9 @@ use serde_json::{Value, json};
 
 use crate::check::check;
 use crate::mmd::{Mmd, check_frame, editable, go_to, with_messages};
+use crate::process::temporary;
 use crate::scene;
-use crate::vmd::CAMERA_NAME;
+use crate::vmd::{CAMERA_NAME, repaired};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -122,7 +123,17 @@ pub(crate) fn load(mmd: &mut Mmd, input: Load) -> Result<Value> {
     if matches!(extension.as_str(), "vmd" | "vpd") {
         run.cleanup = vec![go_to(before.frame), Step::Frames(1)];
     }
-    let outcome = mmd.run(run)?;
+    let copy = if extension == "vmd" { repaired(&bytes)? } else { None };
+    let outcome = if let Some(copy) = copy {
+        let path = temporary("vmd");
+        fs::write(&path, copy)?;
+        run.files = vec![path.to_string_lossy().into_owned()];
+        let outcome = mmd.run(run);
+        fs::remove_file(path)?;
+        outcome?
+    } else {
+        mmd.run(run)?
+    };
     let after = mmd.scene()?;
     let mut result = json!({ "messages": outcome.messages });
     match extension.as_str() {

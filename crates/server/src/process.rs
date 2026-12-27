@@ -125,13 +125,23 @@ fn image_path(pid: u32) -> Result<PathBuf> {
     Ok(OsString::from_wide(&path[..length as usize]).into())
 }
 
+/// Where the server keeps files for MMD. Exists once a bridge was staged.
+fn folder() -> PathBuf {
+    std::env::temp_dir().join("mmd-mcp")
+}
+
+/// A path for a file that this server hands to MMD or gets from it, one at a time.
+pub(crate) fn temporary(extension: &str) -> PathBuf {
+    folder().join(format!("{}.{extension}", std::process::id()))
+}
+
 /// Copies the bridge to a path named after its contents. Builds and updates can
 /// then replace the original while MMD still has a copy loaded.
 fn stage_bridge() -> Result<PathBuf> {
     let source = std::env::current_exe()?.with_file_name("mmd_bridge.dll");
     let digest = hash(&source)?;
     let name = format!("mmd-mcp-{}.dll", &digest[..16]);
-    let folder = std::env::temp_dir().join("mmd-mcp");
+    let folder = folder();
     fs::create_dir_all(&folder)?;
     let staged = folder.join(&name);
     // Anyone running as this user can write here, so the name proves nothing.

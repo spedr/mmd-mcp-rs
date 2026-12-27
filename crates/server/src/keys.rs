@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::mmd::{Mmd, check_frame, editable, go_to, with_messages};
+use crate::process::temporary;
 use crate::rotation;
 use crate::vmd::{CAMERA_NAME, Motion, same_key_name};
 
@@ -547,8 +548,7 @@ fn write(
         cleanup: vec![go_to(frame), Step::Frames(1)],
         ..Run::default()
     };
-    let name = format!("{}.vmd", std::process::id());
-    let file = std::env::temp_dir().join("mmd-mcp").join(name);
+    let file = temporary("vmd");
     if !motion.is_empty() {
         fs::write(&file, motion.encode()?)?;
         run.files.push(file.to_string_lossy().into_owned());

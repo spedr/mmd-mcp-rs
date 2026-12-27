@@ -23,6 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic, PW_RE
 
 use crate::files::{extension, output};
 use crate::mmd::{Mmd, check_frame, editable, go_to};
+use crate::process::temporary;
 
 const DEFAULT_WIDTH: u32 = 768;
 const MAX_FRAMES: usize = 16;
@@ -98,7 +99,7 @@ pub(crate) fn capture(mmd: &mut Mmd, input: &Capture) -> Result<Vec<(u32, Vec<u8
 }
 
 fn render(mmd: &mut Mmd, mut steps: Vec<Step>) -> Result<DynamicImage> {
-    let file = std::env::temp_dir().join("mmd-mcp").join(format!("{}.bmp", std::process::id()));
+    let file = temporary("bmp");
     // MMD writes the picture while it renders the next frame.
     steps.extend([Step::Command(276), Step::Frames(1)]);
     let files = vec![file.to_string_lossy().into_owned()];

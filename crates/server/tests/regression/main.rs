@@ -33,6 +33,7 @@ fn regression() {
         ("orders and outer parents", orders_and_outer_parents),
         ("commands", commands),
         ("motion and pose files", motion_and_pose_files),
+        ("models without IK", models_without_ik),
         ("projects", projects),
         ("settings", settings),
         ("playback", playback),
@@ -309,6 +310,48 @@ fn motion_and_pose_files(client: &mut Client, folder: &Path) {
     client.call("load", json!({ "path": fist, "model": 0, "frame": 7 }));
     let keys = client.call("read_keys", json!({ "model": 0, "first": 7, "last": 7 }));
     assert_eq!(keys["total"], 14, "one key for each finger bone");
+}
+
+/// Miku without her IK, which none of the models that ship with MMD lack.
+fn model_without_ik() -> Vec<u8> {
+    let mut bytes = fs::read(sample(MIKU)).unwrap();
+    let u16_at = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let mut at = 283;
+    for size in [38, 2, 70] {
+        at += 4 + size * (u16_at(at) + (u16_at(at + 2) << 16));
+    }
+    at += 2 + 39 * u16_at(at);
+    let mut end = at + 2;
+    for _ in 0..u16_at(at) {
+        end += 11 + 2 * usize::from(bytes[end + 4]);
+    }
+    bytes.splice(at..end, [0, 0]);
+    bytes
+}
+
+/// MMD crashes on motions with display keys that list no IK bones, even its own.
+fn models_without_ik(client: &mut Client, folder: &Path) {
+    let prop = folder.join("prop.pmd");
+    fs::write(&prop, model_without_ik()).unwrap();
+    client.call("load", json!({ "path": prop }));
+    load(client, MIKU);
+    assert_eq!(client.call("get_model", json!({ "model": 0 }))["ik"], json!([]));
+    let keys = json!([{ "frame": 0, "visible": true }, { "frame": 10, "visible": false }]);
+    client.call("write_model_keys", json!({ "model": 0, "display": keys }));
+
+    let path = folder.join("prop.vmd");
+    client.call("save", json!({ "path": path, "model": 0 }));
+    for model in [0, 1] {
+        client.call("load", json!({ "path": path, "model": model, "frame": 100 }));
+        let keys = json!({ "model": model, "kinds": ["display"], "first": 100 });
+        assert_eq!(
+            client.call("read_keys", keys)["display"],
+            json!([
+                { "frame": 100, "visible": true, "ik_off": [] },
+                { "frame": 110, "visible": false, "ik_off": [] },
+            ])
+        );
+    }
 }
 
 fn projects(client: &mut Client, folder: &Path) {

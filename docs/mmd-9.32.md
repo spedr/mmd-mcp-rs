@@ -49,6 +49,11 @@ stored as four rows, x1, y1, x2, y2, with one column per channel.
 - In motion files, a bone key with physics off has `63 0f` in bytes 2 and 3 of its
   interpolation. The values these replace are read from the later copies.
 - Motion files are inserted at the current frame.
+- A display key in a motion file must list at least one IK bone. For an empty list, MMD
+  skips the allocation (`0x6e69c`) but still frees the pointer (`0x6e778`), which is the
+  one of the key before, and dies with heap corruption. It saves such files itself for
+  models without IK. Bones that the model does not have are ignored, so the server
+  lists one of those.
 - Motions save the selected keys, and poses the selected bones.
 - Exports begin on the frame after their command.
 - During playback the current frame is not updated; main+`0x9f540` holds the time

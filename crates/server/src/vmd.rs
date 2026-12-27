@@ -4,8 +4,13 @@ use anyhow::{Result, ensure};
 use encoding_rs::SHIFT_JIS;
 use mmd_protocol::{BoneKey, CameraKey, DisplayKey, LightKey, MorphKey, ShadowKey, Track};
 
+use crate::check::empty_ik_lists;
+
 /// The model name that marks camera motions.
 pub(crate) const CAMERA_NAME: &str = "カメラ・照明";
+/// Stands in for the IK bones of a display key that has none, since MMD frees memory
+/// twice when it loads such a key. It ignores bones that the model does not have.
+const NO_IK: &str = "(no IK)";
 const MAGIC: &[u8] = b"Vocaloid Motion Data 0002";
 
 #[derive(Default)]
@@ -44,6 +49,35 @@ impl Writer {
         self.0.resize(self.0.len() + size - kept, 0);
         Ok(())
     }
+
+    fn ik(&mut self, name: &str, enabled: bool) -> Result<()> {
+        self.name(name, 20)?;
+        self.0.push(u8::from(enabled));
+        Ok(())
+    }
+
+    fn no_ik(&mut self) -> Result<()> {
+        self.count(1);
+        self.ik(NO_IK, true)
+    }
+}
+
+/// A copy of a motion file that MMD can load, if the file itself would crash it. MMD
+/// saves such files for models without IK.
+pub(crate) fn repaired(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    let empty = empty_ik_lists(bytes)?;
+    if empty.is_empty() {
+        return Ok(None);
+    }
+    let mut file = Writer::default();
+    let mut copied = 0;
+    for position in empty {
+        file.0.extend(&bytes[copied..position]);
+        file.no_ik()?;
+        copied = position + 4;
+    }
+    file.0.extend(&bytes[copied..]);
+    Ok(Some(file.0))
 }
 
 /// Whether two names are the same once cut to the 15 bytes of a motion key.
@@ -118,10 +152,13 @@ impl Motion {
         for key in &self.display {
             file.frame(key.frame);
             file.0.push(u8::from(key.visible));
+            if key.ik.is_empty() {
+                file.no_ik()?;
+                continue;
+            }
             file.count(key.ik.len());
             for ik in &key.ik {
-                file.name(&ik.name, 20)?;
-                file.0.push(u8::from(ik.enabled));
+                file.ik(&ik.name, ik.enabled)?;
             }
         }
         Ok(file.0)
@@ -145,6 +182,8 @@ fn bone_curves(key: &BoneKey) -> [u8; 64] {
 
 #[cfg(test)]
 mod tests {
+    use mmd_protocol::IkState;
+
     use super::*;
     use crate::check::check;
 
@@ -175,5 +214,24 @@ mod tests {
         assert_eq!(key[47..53], [1, 5, 0x63, 0x0f, 2, 6]);
         assert_eq!(key[63..67], [5, 9, 13, 2]);
         assert_eq!(bytes.len(), 50 + 4 + 111 + 4 + 23 + 4 * 4);
+    }
+
+    #[test]
+    fn display_keys_always_list_an_ik_bone() {
+        let empty = DisplayKey { frame: 1, visible: false, ik: Vec::new() };
+        let leg = IkState { name: "左足ＩＫ".into(), enabled: false };
+        let full = DisplayKey { frame: 2, visible: true, ik: vec![leg] };
+        let motion = Motion { display: vec![empty.clone(), full, empty], ..Motion::default() };
+        let written = motion.encode().unwrap();
+        assert!(repaired(&written).unwrap().is_none());
+
+        // The same file as MMD would save it: without the bones that stand in.
+        let stand_in = [&1u32.to_le_bytes()[..], b"(no IK)", &[0; 13], &[1]].concat();
+        let mut saved = written.clone();
+        while let Some(at) = saved.windows(25).position(|bytes| bytes == stand_in) {
+            saved.splice(at..at + 25, [0; 4]);
+        }
+        assert_eq!(saved.len(), written.len() - 2 * 21);
+        assert_eq!(repaired(&saved).unwrap().unwrap(), written);
     }
 }

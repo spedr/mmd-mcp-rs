@@ -10,7 +10,7 @@ pub(crate) fn check(extension: &str, bytes: &[u8]) -> Result<()> {
         "vsq" => starts_with(bytes, b"MThd"),
         "pmx" => pmx(&mut Reader(bytes)),
         "pmd" => pmd(&mut Reader(bytes)),
-        "vmd" => vmd(&mut Reader(bytes)),
+        "vmd" => empty_ik_lists(bytes).map(drop),
         "vpd" => vpd(&SHIFT_JIS.decode(bytes).0),
         _ => Ok(()),
     }
@@ -59,13 +59,16 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn vmd(file: &mut Reader<'_>) -> Result<()> {
+/// Reads a whole motion file, and returns the positions of the IK bone counts that are 0.
+pub(crate) fn empty_ik_lists(bytes: &[u8]) -> Result<Vec<usize>> {
+    let file = &mut Reader(bytes);
+    let mut empty = Vec::new();
     starts_with(file.0, b"Vocaloid Motion Data")?;
     file.take(50)?;
     // Bones, morphs, camera, light and shadow. Older files end after any of them.
     for size in [111, 23, 61, 28, 9] {
         if file.0.is_empty() {
-            return Ok(());
+            return Ok(empty);
         }
         let count = file.u32()?;
         file.records(count, size)?;
@@ -73,11 +76,15 @@ fn vmd(file: &mut Reader<'_>) -> Result<()> {
     if !file.0.is_empty() {
         for _ in 0..file.u32()? {
             file.take(5)?;
+            let position = bytes.len() - file.0.len();
             let count = file.u32()?;
             file.records(count, 21)?;
+            if count == 0 {
+                empty.push(position);
+            }
         }
     }
-    Ok(())
+    Ok(empty)
 }
 
 fn vpd(text: &str) -> Result<()> {
