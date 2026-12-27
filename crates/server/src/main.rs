@@ -8,11 +8,14 @@ mod keys;
 mod mmd;
 mod objects;
 mod process;
+mod room;
 mod rotation;
 mod scene;
 mod schema;
 mod settings;
 mod vmd;
+mod vpd;
+mod vsq;
 
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -147,8 +150,8 @@ impl Server {
     }
 
     /// Poses and animates a model by writing bone, morph and display keys, any number at
-    /// once, as one undo step. Example: {"model": 0, "bones": [{"bone": "頭", "frame": 30,
-    /// "rotation": [15, 0, 0]}]}.
+    /// once. MMD can undo bone keys, but not morph and display keys. Example:
+    /// {"model": 0, "bones": [{"bone": "頭", "frame": 30, "rotation": [15, 0, 0]}]}.
     ///
     /// A field left out keeps the value of the last key at or before that frame. A key at
     /// the same frame is replaced. MMD blends from each key to the next, so to hold a pose,

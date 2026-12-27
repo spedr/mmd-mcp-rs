@@ -69,12 +69,13 @@ which is part of the run.
 ## Keys
 
 Reads walk the timelines in memory. Writes go through a temporary motion file
-and MMD's own loader: one command inserts any number of keys, with undo. Three
+and MMD's own loader: one command inserts any number of keys. Three
 kinds of data do not fit in a motion file: gravity and accessory keys are entered
 in their panels, and the bone that a camera key follows is set in memory.
 
 MMD matches bones and morphs in motion files by the first 15 bytes of their name,
-so the server refuses names that would hit another bone.
+so the server refuses names that would hit another bone. It also counts the keys first,
+because MMD corrupts its memory when a table is full.
 
 ## Tools
 

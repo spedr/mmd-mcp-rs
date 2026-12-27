@@ -2,9 +2,10 @@
 
 use anyhow::{Result, ensure};
 use encoding_rs::SHIFT_JIS;
-use mmd_protocol::{BoneKey, CameraKey, DisplayKey, LightKey, MorphKey, ShadowKey, Track};
+use mmd_protocol::{BoneKey, CameraKey, DisplayKey, KeyKind, LightKey, MorphKey, ShadowKey, Track};
 
-use crate::check::empty_ik_lists;
+use crate::check::Reader;
+use crate::room::Places;
 
 /// The model name that marks camera motions.
 pub(crate) const CAMERA_NAME: &str = "カメラ・照明";
@@ -62,31 +63,113 @@ impl Writer {
     }
 }
 
-/// A copy of a motion file that MMD can load, if the file itself would crash it. MMD
-/// saves such files for models without IK.
-pub(crate) fn repaired(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    let empty = empty_ik_lists(bytes)?;
-    if empty.is_empty() {
-        return Ok(None);
-    }
-    let mut file = Writer::default();
-    let mut copied = 0;
-    for position in empty {
-        file.0.extend(&bytes[copied..position]);
-        file.no_ik()?;
-        copied = position + 4;
-    }
-    file.0.extend(&bytes[copied..]);
-    Ok(Some(file.0))
+/// The keys in a motion file, as far as they matter before MMD loads it.
+#[derive(Default)]
+pub(crate) struct Contents {
+    /// Names as they are in the file, cut to 15 bytes.
+    pub(crate) bones: Vec<(Vec<u8>, u32)>,
+    pub(crate) morphs: Vec<(Vec<u8>, u32)>,
+    pub(crate) camera: Vec<u32>,
+    pub(crate) light: Vec<u32>,
+    pub(crate) shadow: Vec<u32>,
+    pub(crate) display: Vec<u32>,
+    /// Positions of the IK bone counts that are 0.
+    empty_ik: Vec<usize>,
+    /// Key counts that older files leave out at the end.
+    missing: usize,
 }
 
-/// Whether two names are the same once cut to the 15 bytes of a motion key.
-pub(crate) fn same_key_name(a: &str, b: &str) -> bool {
-    let cut = |name| {
-        let bytes = SHIFT_JIS.encode(name).0;
-        bytes[..bytes.len().min(15)].to_vec()
-    };
-    cut(a) == cut(b)
+impl Contents {
+    pub(crate) fn read(bytes: &[u8]) -> Result<Self> {
+        let file = &mut Reader(bytes);
+        let mut contents = Self::default();
+        ensure!(file.take(30)?.starts_with(b"Vocaloid Motion Data 0002\0"), "the header is wrong");
+        file.take(20)?;
+        for section in 0..6 {
+            if file.0.is_empty() {
+                contents.missing = 6 - section;
+                break;
+            }
+            for _ in 0..file.u32()? {
+                contents.key(file, section, bytes.len())?;
+            }
+        }
+        Ok(contents)
+    }
+
+    fn key(&mut self, file: &mut Reader<'_>, section: usize, length: usize) -> Result<()> {
+        let name = if section < 2 { file.name(15)? } else { Vec::new() };
+        let frame = file.u32()? as u32;
+        match section {
+            0 => {
+                file.floats(7)?;
+                file.take(64)?;
+                self.bones.push((name, frame));
+            }
+            1 => {
+                file.floats(1)?;
+                self.morphs.push((name, frame));
+            }
+            2 => {
+                file.floats(7)?;
+                file.take(29)?;
+                self.camera.push(frame);
+            }
+            3 => {
+                file.floats(6)?;
+                self.light.push(frame);
+            }
+            4 => {
+                file.take(1)?;
+                file.floats(1)?;
+                self.shadow.push(frame);
+            }
+            _ => {
+                file.take(1)?;
+                let position = length - file.0.len();
+                let count = file.u32()?;
+                file.records(count, 21)?;
+                if count == 0 {
+                    self.empty_ik.push(position);
+                }
+                self.display.push(frame);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn last_frame(&self) -> u32 {
+        let named = self.bones.iter().chain(&self.morphs).map(|(_, frame)| frame);
+        let others = [&self.camera, &self.light, &self.shadow, &self.display];
+        named.chain(others.into_iter().flatten()).copied().max().unwrap_or(0)
+    }
+
+    /// A copy of the file that MMD can load, if the file itself would break it. MMD
+    /// saves display keys without IK bones for models without IK, and takes keys from
+    /// uninitialized memory where the file has no count.
+    pub(crate) fn repaired(&self, bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+        if self.empty_ik.is_empty() && self.missing == 0 {
+            return Ok(None);
+        }
+        let mut file = Writer::default();
+        let mut copied = 0;
+        for &position in &self.empty_ik {
+            file.0.extend(&bytes[copied..position]);
+            file.no_ik()?;
+            copied = position + 4;
+        }
+        file.0.extend(&bytes[copied..]);
+        for _ in 0..self.missing {
+            file.count(0);
+        }
+        Ok(Some(file.0))
+    }
+}
+
+/// A name as far as motion keys hold it.
+pub(crate) fn key_name(name: &str) -> Vec<u8> {
+    let bytes = SHIFT_JIS.encode(name).0;
+    bytes[..bytes.len().min(15)].to_vec()
 }
 
 impl Motion {
@@ -97,6 +180,26 @@ impl Motion {
             && self.light.is_empty()
             && self.shadow.is_empty()
             && self.display.is_empty()
+    }
+
+    /// Where its keys go, by kind.
+    pub(crate) fn places(&self) -> [(KeyKind, Places); 6] {
+        fn unnamed(frames: impl Iterator<Item = u32>) -> Places {
+            frames.map(|frame| (String::new(), frame)).collect()
+        }
+        let bones = self.bones.iter();
+        let bones = bones.flat_map(|track| track.keys.iter().map(|key| (&track.name, key.frame)));
+        let morphs = self.morphs.iter();
+        let morphs = morphs.flat_map(|track| track.keys.iter().map(|key| (&track.name, key.frame)));
+        let owned = |(name, frame): (&String, u32)| (name.clone(), frame);
+        [
+            (KeyKind::Bone, bones.map(owned).collect()),
+            (KeyKind::Morph, morphs.map(owned).collect()),
+            (KeyKind::Display, unnamed(self.display.iter().map(|key| key.frame))),
+            (KeyKind::Camera, unnamed(self.camera.iter().map(|key| key.frame))),
+            (KeyKind::Light, unnamed(self.light.iter().map(|key| key.frame))),
+            (KeyKind::Shadow, unnamed(self.shadow.iter().map(|key| key.frame))),
+        ]
     }
 
     pub(crate) fn encode(&self) -> Result<Vec<u8>> {
@@ -185,7 +288,6 @@ mod tests {
     use mmd_protocol::IkState;
 
     use super::*;
-    use crate::check::check;
 
     #[test]
     fn motions_have_the_layout_mmd_reads() {
@@ -206,7 +308,7 @@ mod tests {
             ..Motion::default()
         };
         let bytes = motion.encode().unwrap();
-        check("vmd", &bytes).unwrap();
+        assert_eq!(Contents::read(&bytes).unwrap().last_frame(), 9);
         let key = &bytes[54..165];
         assert_eq!(key[..15], *b"\x83\x5a\x83\x93\x83\x5e\x81\x5b\0\0\0\0\0\0\0");
         assert_eq!(key[15..19], 7u32.to_le_bytes());
@@ -223,7 +325,8 @@ mod tests {
         let full = DisplayKey { frame: 2, visible: true, ik: vec![leg] };
         let motion = Motion { display: vec![empty.clone(), full, empty], ..Motion::default() };
         let written = motion.encode().unwrap();
-        assert!(repaired(&written).unwrap().is_none());
+        let repaired = |bytes: &[u8]| Contents::read(bytes).unwrap().repaired(bytes).unwrap();
+        assert!(repaired(&written).is_none());
 
         // The same file as MMD would save it: without the bones that stand in.
         let stand_in = [&1u32.to_le_bytes()[..], b"(no IK)", &[0; 13], &[1]].concat();
@@ -232,6 +335,12 @@ mod tests {
             saved.splice(at..at + 25, [0; 4]);
         }
         assert_eq!(saved.len(), written.len() - 2 * 21);
-        assert_eq!(repaired(&saved).unwrap().unwrap(), written);
+        assert_eq!(repaired(&saved).unwrap(), written);
+    }
+    #[test]
+    fn missing_sections_are_added() {
+        let whole = Motion::default().encode().unwrap();
+        let old = &whole[..50 + 3 * 4];
+        assert_eq!(Contents::read(old).unwrap().repaired(old).unwrap().unwrap(), whole);
     }
 }

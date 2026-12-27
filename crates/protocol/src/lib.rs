@@ -20,9 +20,15 @@ pub enum Request {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Read {
     Scene,
-    Model { slot: u8 },
-    Pose { slot: u8 },
+    Model {
+        slot: u8,
+    },
+    Pose {
+        slot: u8,
+    },
     Keys(KeyQuery),
+    /// How many keys match, which is much faster than reading them.
+    Count(KeyQuery),
 }
 
 /// The error of every request until MMD has created its main structure.
@@ -34,6 +40,7 @@ pub enum Response {
     Model(Model),
     Pose(Vec<BonePose>),
     Keys(Keys),
+    Count(usize),
     Ran(Outcome),
 }
 

@@ -43,6 +43,8 @@ fn regression() {
         ("failed edits", failed_edits),
         ("failed saves", failed_saves),
         ("damaged files", damaged_files),
+        ("unusual files", unusual_files),
+        ("full key tables", full_key_tables),
         ("input during a run", input_during_a_run),
         ("open dialogs", open_dialogs),
         ("open tool windows", open_tool_windows),
@@ -180,7 +182,10 @@ fn accessory_keys(client: &mut Client, _: &Path) {
     });
     let mut key = held.clone();
     key["accessory"] = json!(0);
-    let hidden = json!({ "accessory": 0, "frame": 15, "visible": false, "parent": null });
+    let place = [-1234.5678, 0.0, 0.0];
+    let hidden = json!({
+        "accessory": 0, "frame": 15, "position": place, "visible": false, "parent": null,
+    });
     client.call("write_scene_keys", json!({ "accessories": [key, hidden] }));
     let keys = client.call("read_keys", json!({ "accessory": 0, "kinds": ["accessory"] }));
     let keys = &keys["accessories"][0]["keys"];
@@ -188,6 +193,7 @@ fn accessory_keys(client: &mut Client, _: &Path) {
     assert_eq!(keys[1]["visible"], false);
     assert_eq!(keys[1]["parent"], Value::Null);
     assert_eq!(keys[1]["scale"], 2.0);
+    assert_eq!(keys[1]["position"], json!([-1234.6, 0.0, 0.0]), "MMD cut the number");
 }
 
 fn bulk_edits(client: &mut Client, _: &Path) {
@@ -546,12 +552,60 @@ fn damaged_files(client: &mut Client, folder: &Path) {
         let path = folder.join(name);
         fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
         let error = client.fail("load", json!({ "path": path, "model": 0 }));
-        assert!(error.contains("not a complete"), "{error}");
+        assert!(error.contains("MMD cannot load this"), "{error}");
     }
     let path = folder.join("garbage.pmm");
     fs::write(&path, "garbage").unwrap();
     client.fail("load", json!({ "path": path, "discard_changes": true }));
     assert_eq!(client.call("get_scene", json!({}))["models"].as_array().unwrap().len(), 1);
+}
+
+/// Files that other programs write, which MMD alone misreads or crashes on.
+fn unusual_files(client: &mut Client, folder: &Path) {
+    load(client, MIKU);
+    let pose = folder.join("compact.vpd");
+    let text = "Vocaloid Pose Data file\nmiku.osm;\n1;\nBone0\n{\u{982d}\n0,0,0;\n0,0,1,0;\n}\n";
+    fs::write(&pose, encoding_rs::SHIFT_JIS.encode(text).0).unwrap();
+    client.call("load", json!({ "path": pose, "model": 0, "frame": 5 }));
+    let keys = client.call("read_keys", json!({ "model": 0, "first": 1 }));
+    assert_eq!(keys["bones"][0]["bone"], "頭");
+    assert_eq!(keys["bones"][0]["keys"][0]["rotation"][2].as_f64().unwrap().abs(), 180.0);
+
+    let camera = json!([{ "frame": 30, "distance": 20.0 }]);
+    client.call("write_scene_keys", json!({ "camera": camera }));
+    let path = folder.join("camera.vmd");
+    client.call("save", json!({ "path": path }));
+    let bytes = fs::read(&path).unwrap();
+    let keys = u32::from_le_bytes(bytes[58..62].try_into().unwrap()) as usize;
+    fs::write(&path, &bytes[..62 + keys * 61]).unwrap();
+    client.new_project();
+    client.call("load", json!({ "path": path }));
+    let keys = client.call("read_keys", json!({}));
+    assert_eq!(keys["light"].as_array().unwrap().len(), 1, "{keys}");
+    assert_eq!(keys["camera"].as_array().unwrap().len(), 2, "{keys}");
+}
+
+/// MMD writes past the end of a full table.
+fn full_key_tables(client: &mut Client, _: &Path) {
+    load(client, MIKU);
+    let display = |frames: std::ops::Range<u32>| -> Value {
+        let keys = frames.map(|frame| json!({ "frame": frame, "visible": true }));
+        json!({ "model": 0, "display": keys.collect::<Vec<_>>() })
+    };
+    let error = client.fail("write_model_keys", display(0..1_001));
+    assert!(error.contains("room for 1000 display keys"), "{error}");
+    client.call("write_model_keys", display(0..1_000));
+    client.call("write_model_keys", display(500..510));
+    client.fail("write_model_keys", display(1_000..1_001));
+    let copy = json!({
+        "model": 0, "kinds": ["display"], "first": 1, "last": 2,
+        "operation": { "type": "copy", "to_frame": 2000 },
+    });
+    client.fail("edit_keys", copy);
+    let ground = json!({ "frame": 3000, "parent": "ground" });
+    client.fail("edit_model", json!({ "model": 0, "outer_parent": ground }));
+    let keys = json!({ "model": 0, "kinds": ["display"], "limit": 0 });
+    assert_eq!(client.call("read_keys", keys)["total"], 1_000);
 }
 
 fn input_during_a_run(client: &mut Client, _: &Path) {

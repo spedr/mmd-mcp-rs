@@ -1,13 +1,13 @@
 //! Properties of models and accessories that are not timeline keys.
 
 use anyhow::{Context, Result, ensure};
-use mmd_protocol::{DialogAnswer, Run, Step};
+use mmd_protocol::{DialogAnswer, KeyKind, Run, Step};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::mmd::{Mmd, check_frame, editable, go_to, with_messages};
-use crate::scene;
+use crate::{room, scene};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -92,6 +92,8 @@ pub(crate) fn edit_model(mmd: &mut Mmd, input: EditModel) -> Result<Value> {
         editable(&scene)?;
         check_frame(outer.frame)?;
         let bones = mmd.model(input.model)?.outer_parent_bones;
+        // The dialog has nothing to choose then, and crashes.
+        ensure!(!bones.is_empty(), "no bone of this model can have an outer parent");
         let entry = match &outer.bone {
             None => 0,
             Some(name) => {
@@ -100,6 +102,20 @@ pub(crate) fn edit_model(mmd: &mut Mmd, input: EditModel) -> Result<Value> {
                 })? + 1
             }
         };
+        room::for_keys(
+            mmd,
+            Some(input.model),
+            KeyKind::Display,
+            &[(String::new(), outer.frame)].into(),
+        )?;
+        if let (true, Some(bone)) = (outer.keep_position, &outer.bone) {
+            room::for_keys(
+                mmd,
+                Some(input.model),
+                KeyKind::Bone,
+                &[(bone.clone(), outer.frame)].into(),
+            )?;
+        }
         let mut steps = vec![Step::Choose(669, entry as u32)];
         match outer.parent {
             Parent::None => steps.push(Step::Choose(673, 0)),

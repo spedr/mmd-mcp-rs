@@ -18,7 +18,10 @@ base. `crates/bridge/src/layout.rs` holds the offsets the bridge uses.
 
 Every track is a singly linked list in a preallocated array: frame at `+0`,
 previous index at `+4`, next index at `+8`, with 0 ending the list. The first
-slots are the heads, one per bone or morph, always at frame 0. Interpolation is
+slots are the heads, one per bone or morph, always at frame 0. A model has room for
+600,000 bone, 20,000 morph and 1,000 display keys, and a scene for 10,000 of each kind,
+all including the heads. MMD reads the slot past the end before it checks the limit, so a
+model with one key too many corrupts memory. In scenes, it drops the key. Interpolation is
 stored as four rows, x1, y1, x2, y2, with one column per channel.
 
 ## Units in memory
@@ -66,6 +69,25 @@ stored as four rows, x1, y1, x2, y2, with one column per channel.
 - Opening a project closes the current one first. A missing model can be skipped, but
   MMD gives up on the project if a missing accessory is not replaced. A file without
   the right header changes the project path and nothing else.
-- Cut short model and pose files crash MMD, also through its own dialogs.
-- Undo exists for models only, not for camera, light, gravity and accessory keys.
+- Undo covers bone keys only, not morph, display and scene keys.
+- Accessory values are read from the panel with at most 7 characters.
 - The frame box takes seven digits.
+
+## Files that break MMD
+
+MMD trusts its files, also those from its own dialogs. The server refuses these, or loads
+a corrected copy:
+
+- **All**: files that are cut short.
+- **Models**: an index past the end of its list. -1 is fine, except for an IK target and
+  the bodies of a joint. No bones, no materials, or fewer than two display frames in a
+  `.pmx`. More than 1,662 visible bones, or 256 morphs in display frames.
+- **Motions**: a missing count at the end, as in camera motions from before self shadow,
+  adds a key from uninitialized memory. Values that are not numbers.
+- **Poses**: any layout but MMD's own, which has a blank line after the count and `{` after
+  the bone number. A `%` in a bone name, which is used as a format string.
+- **Lip-sync**: MMD searches the song text for `[EventList]`, `[ID#0001]`, `Length=`,
+  `LyricHandle=` and the lyric, in this order, and loops forever if one is missing.
+  Lyrics of 8 bytes or with a `%`, and songs with a single note, crash it.
+- **Audio**: a block size or sample rate of 0, a length above 2 GiB, or no data. The
+  length `ffffffff`, from programs that write to a pipe, is fine.

@@ -1,5 +1,6 @@
 //! Loading and saving files.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf, absolute};
 
@@ -12,8 +13,10 @@ use serde_json::{Value, json};
 use crate::check::check;
 use crate::mmd::{Mmd, check_frame, editable, go_to, with_messages};
 use crate::process::temporary;
+use crate::room::{self, Places};
 use crate::scene;
-use crate::vmd::{CAMERA_NAME, repaired};
+use crate::vmd::{CAMERA_NAME, Contents, key_name};
+use crate::vpd::Pose;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -123,9 +126,13 @@ pub(crate) fn load(mmd: &mut Mmd, input: Load) -> Result<Value> {
     if matches!(extension.as_str(), "vmd" | "vpd") {
         run.cleanup = vec![go_to(before.frame), Step::Frames(1)];
     }
-    let copy = if extension == "vmd" { repaired(&bytes)? } else { None };
+    let copy = match extension.as_str() {
+        "vmd" => motion(mmd, &bytes, input.model, input.frame)?,
+        "vpd" => Some(pose(mmd, &bytes, need_model()?, input.frame)?),
+        _ => None,
+    };
     let outcome = if let Some(copy) = copy {
-        let path = temporary("vmd");
+        let path = temporary(&extension);
         fs::write(&path, copy)?;
         run.files = vec![path.to_string_lossy().into_owned()];
         let outcome = mmd.run(run);
@@ -159,6 +166,55 @@ pub(crate) fn load(mmd: &mut Mmd, input: Load) -> Result<Value> {
         _ => ensure!(after.background_image == file, refused(&outcome)),
     }
     Ok(result)
+}
+
+/// Checks a motion against the model or scene it is for. Returns what MMD should load
+/// instead of the file, if it cannot load the file itself.
+fn motion(mmd: &mut Mmd, bytes: &[u8], model: Option<u8>, start: u32) -> Result<Option<Vec<u8>>> {
+    let file = Contents::read(bytes)?;
+    check_frame(file.last_frame().saturating_add(start))?;
+    let at = |frames: &[u32]| frames.iter().map(|frame| (String::new(), frame + start)).collect();
+    let repaired = file.repaired(bytes)?;
+    if is_camera_motion(bytes) {
+        room::for_keys(mmd, None, KeyKind::Camera, &at(&file.camera))?;
+        room::for_keys(mmd, None, KeyKind::Light, &at(&file.light))?;
+        room::for_keys(mmd, None, KeyKind::Shadow, &at(&file.shadow))?;
+        return Ok(repaired);
+    }
+    let slot = model.context("a model motion needs `model`")?;
+    let model = mmd.model(slot)?;
+    let known = |names: Vec<String>, keys: Vec<(Vec<u8>, u32)>| -> Places {
+        let names: HashMap<_, _> =
+            names.into_iter().rev().map(|name| (key_name(&name), name)).collect();
+        let place = |(name, frame)| Some((names.get(&name)?.clone(), frame + start));
+        keys.into_iter().filter_map(place).collect()
+    };
+    let named = file.bones.len() + file.morphs.len();
+    let display = at(&file.display);
+    let bones = known(model.bones.into_iter().map(|bone| bone.name).collect(), file.bones);
+    let morphs = known(model.morphs.into_iter().map(|morph| morph.name).collect(), file.morphs);
+    ensure!(
+        named == 0 || !bones.is_empty() || !morphs.is_empty(),
+        "the model has none of the bones and morphs of this motion"
+    );
+    room::for_keys(mmd, Some(slot), KeyKind::Bone, &bones)?;
+    room::for_keys(mmd, Some(slot), KeyKind::Morph, &morphs)?;
+    room::for_keys(mmd, Some(slot), KeyKind::Display, &display)?;
+    Ok(repaired)
+}
+
+/// Rewrites a pose for MMD, with the bones that the model has.
+fn pose(mmd: &mut Mmd, bytes: &[u8], slot: u8, frame: u32) -> Result<Vec<u8>> {
+    let mut pose = Pose::read(bytes)?;
+    let known: HashSet<String> = mmd.model(slot)?.bones.into_iter().map(|bone| bone.name).collect();
+    pose.bones.retain(|(name, _)| known.contains(name));
+    ensure!(
+        !pose.bones.is_empty(),
+        "the model has none of the bones of this pose; pose files must be in Shift-JIS"
+    );
+    let keys = pose.bones.iter().map(|(name, _)| (name.clone(), frame)).collect();
+    room::for_keys(mmd, Some(slot), KeyKind::Bone, &keys)?;
+    pose.encode()
 }
 
 fn refused(outcome: &Outcome) -> String {

@@ -161,6 +161,13 @@ impl Mmd {
         }
     }
 
+    pub(crate) fn count(&mut self, query: KeyQuery) -> Result<usize> {
+        match self.call(&Request::Read(Read::Count(query)))? {
+            Response::Count(count) => Ok(count),
+            _ => Err(mismatched()),
+        }
+    }
+
     pub(crate) fn run(&mut self, run: Run) -> Result<Outcome> {
         match self.call(&Request::Run(run))? {
             Response::Ran(outcome) => Ok(outcome),

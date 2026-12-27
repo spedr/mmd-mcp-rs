@@ -24,6 +24,7 @@ pub(crate) fn answer(request: &Read) -> Result<Response, String> {
         Read::Model { slot } => Response::Model(describe(model(main, *slot)?)),
         Read::Pose { slot } => Response::Pose(pose(model(main, *slot)?)),
         Read::Keys(query) => Response::Keys(keys(main, query)?),
+        Read::Count(query) => Response::Count(count(main, query)?),
     })
 }
 
@@ -414,6 +415,16 @@ fn keys(main: Address, query: &KeyQuery) -> Result<Keys, String> {
         }
     }
     Ok(keys)
+}
+
+fn count(main: Address, query: &KeyQuery) -> Result<usize, String> {
+    let mut count = 0;
+    for &kind in &query.kinds {
+        for timeline in timelines(main, query, kind)? {
+            count += timeline.range(query).count();
+        }
+    }
+    Ok(count)
 }
 
 fn push_track<K>(tracks: &mut Vec<Track<K>>, timeline: &Timeline, keys: impl Iterator<Item = K>) {

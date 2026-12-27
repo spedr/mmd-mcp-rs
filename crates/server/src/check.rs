@@ -1,20 +1,24 @@
-//! Checks that model, motion and pose files are complete. MMD trusts them, and a
-//! damaged one can crash it along with any unsaved work.
+//! Checks files before MMD loads them. MMD trusts them, and a damaged one can crash it
+//! along with any unsaved work.
 
 use anyhow::{Context, Result, bail, ensure};
-use encoding_rs::SHIFT_JIS;
+
+use crate::vmd::Contents;
+use crate::vpd::Pose;
+use crate::vsq;
 
 pub(crate) fn check(extension: &str, bytes: &[u8]) -> Result<()> {
     match extension {
         "pmm" => starts_with(bytes, b"Polygon Movie maker"),
-        "vsq" => starts_with(bytes, b"MThd"),
+        "vsq" => vsq::check(bytes),
+        "wav" => wav(&mut Reader(bytes)),
         "pmx" => pmx(&mut Reader(bytes)),
         "pmd" => pmd(&mut Reader(bytes)),
-        "vmd" => empty_ik_lists(bytes).map(drop),
-        "vpd" => vpd(&SHIFT_JIS.decode(bytes).0),
+        "vmd" => Contents::read(bytes).map(drop),
+        "vpd" => Pose::read(bytes).map(drop),
         _ => Ok(()),
     }
-    .with_context(|| format!("this is not a complete .{extension} file"))
+    .with_context(|| format!("MMD cannot load this .{extension} file"))
 }
 
 fn starts_with(bytes: &[u8], magic: &[u8]) -> Result<()> {
@@ -22,16 +26,16 @@ fn starts_with(bytes: &[u8], magic: &[u8]) -> Result<()> {
     Ok(())
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, count: usize) -> Result<&'a [u8]> {
+    pub(crate) fn take(&mut self, count: usize) -> Result<&'a [u8]> {
         let (taken, rest) = self.0.split_at_checked(count).context("it is cut short")?;
         self.0 = rest;
         Ok(taken)
     }
 
-    fn u8(&mut self) -> Result<usize> {
+    pub(crate) fn u8(&mut self) -> Result<usize> {
         Ok(self.take(1)?[0].into())
     }
 
@@ -40,13 +44,37 @@ impl<'a> Reader<'a> {
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]).into())
     }
 
-    fn u32(&mut self) -> Result<usize> {
+    pub(crate) fn u32(&mut self) -> Result<usize> {
         let bytes = self.take(4)?;
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize)
     }
 
-    fn records(&mut self, count: usize, size: usize) -> Result<()> {
+    pub(crate) fn records(&mut self, count: usize, size: usize) -> Result<()> {
         self.take(count.checked_mul(size).context("a count is wrong")?).map(drop)
+    }
+
+    /// Reads a name that ends at a NUL or fills its field.
+    pub(crate) fn name(&mut self, size: usize) -> Result<Vec<u8>> {
+        let field = self.take(size)?;
+        Ok(field.split(|&byte| byte == 0).next().unwrap_or_default().to_vec())
+    }
+
+    pub(crate) fn floats(&mut self, count: usize) -> Result<()> {
+        for &bytes in self.take(count * 4)?.as_chunks::<4>().0 {
+            let value = f32::from_le_bytes(bytes);
+            ensure!(value.is_finite(), "it has values that are not numbers");
+        }
+        Ok(())
+    }
+
+    /// Reads an index of 1, 2 or 4 bytes.
+    fn index(&mut self, size: usize) -> Result<usize> {
+        match size {
+            1 => self.u8(),
+            2 => self.u16(),
+            4 => self.u32(),
+            _ => bail!("the header is wrong"),
+        }
     }
 
     /// Skips byte strings that follow their length.
@@ -59,76 +87,170 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Reads a whole motion file, and returns the positions of the IK bone counts that are 0.
-pub(crate) fn empty_ik_lists(bytes: &[u8]) -> Result<Vec<usize>> {
-    let file = &mut Reader(bytes);
-    let mut empty = Vec::new();
-    starts_with(file.0, b"Vocaloid Motion Data")?;
-    file.take(50)?;
-    // Bones, morphs, camera, light and shadow. Older files end after any of them.
-    for size in [111, 23, 61, 28, 9] {
-        if file.0.is_empty() {
-            return Ok(empty);
-        }
-        let count = file.u32()?;
-        file.records(count, size)?;
+/// How many items of a kind a model needs for all indices that refer to them.
+#[derive(Default)]
+struct Needed(usize);
+
+impl Needed {
+    fn add(&mut self, index: usize) {
+        self.0 = self.0.max(index.saturating_add(1));
     }
-    if !file.0.is_empty() {
-        for _ in 0..file.u32()? {
-            file.take(5)?;
-            let position = bytes.len() - file.0.len();
-            let count = file.u32()?;
-            file.records(count, 21)?;
-            if count == 0 {
-                empty.push(position);
-            }
+
+    /// Reads an index that may be -1, for none.
+    fn read(&mut self, file: &mut Reader<'_>, size: usize) -> Result<()> {
+        let index = file.index(size)?;
+        if index != none(size) {
+            self.add(index);
         }
+        Ok(())
     }
-    Ok(empty)
+
+    fn check(&self, count: usize, what: &str) -> Result<()> {
+        ensure!(self.0 <= count, "it refers to {what} {}, but has only {count}", self.0);
+        Ok(())
+    }
 }
 
-fn vpd(text: &str) -> Result<()> {
-    starts_with(text.as_bytes(), b"Vocaloid Pose Data file")?;
-    let text: String = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
-    let mut parts = text.splitn(3, ';');
-    let (_, Some(count), Some(bones)) = (parts.next(), parts.next(), parts.next()) else {
-        bail!("it is cut short");
-    };
-    let count: usize = count.trim().parse().context("the bone count is wrong")?;
-    let mut blocks = bones.split_inclusive('}').filter(|block| block.contains("Bone"));
-    let whole = |block: &str| {
-        block.ends_with('}') && block.contains('{') && block.matches(';').count() == 2
-    };
+const fn none(size: usize) -> usize {
+    match size {
+        1 => 0xff,
+        2 => 0xffff,
+        _ => 0xffff_ffff,
+    }
+}
+
+/// MMD draws the bones into a buffer of this size, which it does not check.
+const MAX_VISIBLE_BONES: usize = 1_662;
+
+fn check_visible(bones: usize) -> Result<()> {
     ensure!(
-        blocks.by_ref().take(count).filter(|block| whole(block)).count() == count,
-        "it is cut short"
+        bones <= MAX_VISIBLE_BONES,
+        "it has {bones} visible bones, and MMD crashes above {MAX_VISIBLE_BONES}"
     );
     Ok(())
 }
 
 fn pmd(file: &mut Reader<'_>) -> Result<()> {
+    const INDEX: usize = 2;
     starts_with(file.0, b"Pmd")?;
     file.take(283)?;
-    for size in [38, 2, 70] {
-        let count = file.u32()?;
-        file.records(count, size)?;
+    let [mut vertex, mut bone] = [Needed::default(), Needed::default()];
+    let vertices = file.u32()?;
+    for _ in 0..vertices {
+        file.take(32)?;
+        bone.read(file, INDEX)?;
+        bone.read(file, INDEX)?;
+        file.take(2)?;
     }
-    let bones = file.u16()?;
-    file.records(bones, 39)?;
-    for _ in 0..file.u16()? {
-        let links = file.take(11)?[4];
-        file.records(links.into(), 2)?;
+    let corners = file.u32()?;
+    for _ in 0..corners {
+        vertex.add(file.u16()?);
     }
-    for _ in 0..file.u16()? {
+    let mut drawn = 0usize;
+    for _ in 0..file.u32()? {
+        file.take(46)?;
+        drawn = drawn.saturating_add(file.u32()?);
         file.take(20)?;
-        let vertices = file.u32()?;
-        file.take(1)?;
-        file.records(vertices, 16)?;
     }
-    // English names, toon textures and physics follow, which MMD reads safely.
-    Ok(())
+    ensure!(drawn <= corners, "its materials have more faces than the model");
+    let bones = file.u16()?;
+    ensure!(bones > 0, "it has no bones");
+    let mut visible = 0;
+    for _ in 0..bones {
+        file.take(20)?;
+        bone.read(file, INDEX)?;
+        bone.read(file, INDEX)?;
+        visible += usize::from(!matches!(file.u8()?, 7 | 9..));
+        file.take(14)?;
+    }
+    check_visible(visible)?;
+    for _ in 0..file.u16()? {
+        bone.add(file.u16()?);
+        bone.add(file.u16()?);
+        let links = file.u8()?;
+        file.take(6)?;
+        for _ in 0..links {
+            bone.add(file.u16()?);
+        }
+    }
+    let morphs = file.u16()?;
+    let mut base = 0;
+    let mut moved = Needed::default();
+    for _ in 0..morphs {
+        file.take(20)?;
+        let count = file.u32()?;
+        let is_base = file.u8()? == 0;
+        if is_base {
+            base = count;
+        }
+        for _ in 0..count {
+            if is_base { &mut vertex } else { &mut moved }.add(file.u32()?);
+            file.take(12)?;
+        }
+    }
+    vertex.check(vertices, "vertex")?;
+    moved.check(base, "base morph vertex")?;
+    pmd_extras(file, bones, morphs, &mut bone)?;
+    bone.check(bones, "bone")
 }
 
+/// The panels, English names, toon textures and physics. Older files end after any of
+/// them.
+fn pmd_extras(file: &mut Reader<'_>, bones: usize, morphs: usize, bone: &mut Needed) -> Result<()> {
+    if file.0.is_empty() {
+        return Ok(());
+    }
+    let mut morph = Needed::default();
+    for _ in 0..file.u8()? {
+        morph.add(file.u16()?);
+    }
+    morph.check(morphs, "morph")?;
+    let frames = file.u8()?;
+    file.records(frames, 50)?;
+    for _ in 0..file.u32()? {
+        bone.add(file.u16()?);
+        file.take(1)?;
+    }
+    if file.0.is_empty() {
+        return Ok(());
+    }
+    if file.u8()? == 1 {
+        file.take(276 + bones * 20 + morphs.saturating_sub(1) * 20 + frames * 50)?;
+    }
+    if file.0.is_empty() {
+        return Ok(());
+    }
+    file.take(1_000)?;
+    if file.0.is_empty() {
+        return Ok(());
+    }
+    let bodies = file.u32()?;
+    for _ in 0..bodies {
+        file.take(20)?;
+        bone.read(file, 2)?;
+        file.take(61)?;
+    }
+    let mut body = Needed::default();
+    for _ in 0..file.u32()? {
+        file.take(20)?;
+        body.add(file.u32()?);
+        body.add(file.u32()?);
+        file.take(96)?;
+    }
+    body.check(bodies, "physics body")
+}
+
+/// The index sizes in a PMX header.
+struct Sizes {
+    vertex: usize,
+    texture: usize,
+    material: usize,
+    bone: usize,
+    morph: usize,
+    body: usize,
+}
+
+#[expect(clippy::too_many_lines, reason = "it follows the file from start to end")]
 fn pmx(file: &mut Reader<'_>) -> Result<()> {
     starts_with(file.0, b"PMX ")?;
     file.take(8)?;
@@ -139,78 +261,178 @@ fn pmx(file: &mut Reader<'_>) -> Result<()> {
     };
     let [uvs, vertex, texture, material, bone, morph, body] =
         [uvs, vertex, texture, material, bone, morph, body].map(usize::from);
+    let size = Sizes { vertex, texture, material, bone, morph, body };
+    let [mut vertex, mut texture, mut material, mut bone, mut morph, mut body] =
+        std::array::from_fn(|_| Needed::default());
+
     file.texts(4)?;
-    for _ in 0..file.u32()? {
+    let vertices = file.u32()?;
+    for _ in 0..vertices {
         file.take(32 + uvs * 16)?;
-        let weights = match file.u8()? {
-            0 => bone,
-            1 => bone * 2 + 4,
-            2 | 4 => bone * 4 + 16,
-            3 => bone * 2 + 40,
+        let (bones, rest) = match file.u8()? {
+            0 => (1, 0),
+            1 => (2, 4),
+            2 | 4 => (4, 16),
+            3 => (2, 40),
             _ => bail!("a vertex is wrong"),
         };
-        file.take(weights + 4)?;
+        for _ in 0..bones {
+            bone.read(file, size.bone)?;
+        }
+        file.take(rest + 4)?;
     }
     let corners = file.u32()?;
-    file.records(corners, vertex)?;
+    for _ in 0..corners {
+        vertex.add(file.index(size.vertex)?);
+    }
     let textures = file.u32()?;
     file.texts(textures)?;
-    for _ in 0..file.u32()? {
+    let materials = file.u32()?;
+    ensure!(materials > 0, "it has no materials");
+    let mut drawn = 0usize;
+    for _ in 0..materials {
         file.texts(2)?;
-        file.take(65 + texture * 2 + 1)?;
-        let shared_toon = file.u8()? != 0;
-        file.take(if shared_toon { 1 } else { texture })?;
+        file.take(65)?;
+        texture.read(file, size.texture)?;
+        texture.read(file, size.texture)?;
+        file.take(1)?;
+        if file.u8()? == 0 {
+            texture.read(file, size.texture)?;
+        } else {
+            file.take(1)?;
+        }
         file.texts(1)?;
-        file.take(4)?;
+        drawn = drawn.saturating_add(file.u32()?);
     }
+    texture.check(textures, "texture")?;
+    ensure!(drawn <= corners, "its materials have more faces than the model");
+    let bones = pmx_bones(file, &size, &mut bone)?;
+
+    let morphs = file.u32()?;
+    for _ in 0..morphs {
+        file.texts(2)?;
+        file.take(1)?;
+        let (target, index, rest) = match file.u8()? {
+            0 | 9 => (&mut morph, size.morph, 4),
+            1 => (&mut vertex, size.vertex, 12),
+            2 => (&mut bone, size.bone, 28),
+            3..=7 => (&mut vertex, size.vertex, 16),
+            8 => (&mut material, size.material, 113),
+            10 => (&mut body, size.body, 25),
+            _ => bail!("a morph is wrong"),
+        };
+        for _ in 0..file.u32()? {
+            target.read(file, index)?;
+            file.take(rest)?;
+        }
+    }
+    vertex.check(vertices, "vertex")?;
+    material.check(materials, "material")?;
+
+    let frames = file.u32()?;
+    ensure!(frames >= 2, "it has fewer than 2 display frames");
+    let mut listed = 0;
+    for _ in 0..frames {
+        file.texts(2)?;
+        file.take(1)?;
+        for _ in 0..file.u32()? {
+            if file.u8()? == 0 {
+                bone.read(file, size.bone)?;
+            } else {
+                morph.read(file, size.morph)?;
+                listed += 1;
+            }
+        }
+    }
+    morph.check(morphs, "morph")?;
+    // MMD counts them in one byte.
+    ensure!(listed <= 256, "its display frames list {listed} morphs, and MMD crashes above 256");
+
+    let bodies = file.u32()?;
+    for _ in 0..bodies {
+        file.texts(2)?;
+        bone.read(file, size.bone)?;
+        file.take(61)?;
+    }
+    bone.check(bones, "bone")?;
     for _ in 0..file.u32()? {
         file.texts(2)?;
-        file.take(12 + bone + 4)?;
+        file.take(1)?;
+        for _ in 0..2 {
+            let index = file.index(size.body)?;
+            ensure!(index != none(size.body), "a joint has no physics body");
+            body.add(index);
+        }
+        file.take(96)?;
+    }
+    body.check(bodies, "physics body")
+}
+
+fn pmx_bones(file: &mut Reader<'_>, size: &Sizes, bone: &mut Needed) -> Result<usize> {
+    let bones = file.u32()?;
+    ensure!(bones > 0, "it has no bones");
+    let mut visible = 0;
+    for _ in 0..bones {
+        file.texts(2)?;
+        file.take(12)?;
+        bone.read(file, size.bone)?;
+        file.take(4)?;
         let flags = file.u16()?;
-        file.take(if flags & 0x1 != 0 { bone } else { 12 })?;
-        let extras = [(0x300, bone + 4), (0x400, 12), (0x800, 24), (0x2000, 4)];
-        for (_, size) in extras.iter().filter(|(flag, _)| flags & flag != 0) {
-            file.take(*size)?;
+        visible += usize::from(flags & 0x8 != 0);
+        if flags & 0x1 == 0 {
+            file.take(12)?;
+        } else {
+            bone.read(file, size.bone)?;
+        }
+        if flags & 0x300 != 0 {
+            bone.read(file, size.bone)?;
+            file.take(4)?;
+        }
+        for (flag, length) in [(0x400, 12), (0x800, 24), (0x2000, 4)] {
+            file.take(if flags & flag == 0 { 0 } else { length })?;
         }
         if flags & 0x20 != 0 {
-            file.take(bone + 8)?;
+            let target = file.index(size.bone)?;
+            ensure!(target != none(size.bone), "an IK bone has no target");
+            bone.add(target);
+            file.take(8)?;
             for _ in 0..file.u32()? {
-                file.take(bone)?;
+                bone.read(file, size.bone)?;
                 let limited = file.u8()? != 0;
                 file.take(if limited { 24 } else { 0 })?;
             }
         }
     }
-    for _ in 0..file.u32()? {
-        file.texts(2)?;
-        file.take(1)?;
-        let size = match file.u8()? {
-            0 | 9 => morph + 4,
-            1 => vertex + 12,
-            2 => bone + 28,
-            3..=7 => vertex + 16,
-            8 => material + 113,
-            10 => body + 25,
-            _ => bail!("a morph is wrong"),
-        };
-        let count = file.u32()?;
-        file.records(count, size)?;
-    }
-    for _ in 0..file.u32()? {
-        file.texts(2)?;
-        file.take(1)?;
-        for _ in 0..file.u32()? {
-            let of_morph = file.u8()? != 0;
-            file.take(if of_morph { morph } else { bone })?;
+    check_visible(visible)?;
+    Ok(bones)
+}
+
+fn wav(file: &mut Reader<'_>) -> Result<()> {
+    let header = file.take(12)?;
+    ensure!(header.starts_with(b"RIFF") && header.ends_with(b"WAVE"), "the header is wrong");
+    let mut formatted = false;
+    loop {
+        let name = file.take(4)?;
+        let size = file.u32()?;
+        match name {
+            b"data" => {
+                ensure!(formatted, "the format is missing");
+                // Programs that write to a pipe leave the size at the maximum.
+                ensure!(i32::try_from(size).is_ok() || size == u32::MAX as usize, "it is too long");
+                return Ok(());
+            }
+            b"fmt " => {
+                let format = &mut Reader(file.take(size)?);
+                format.take(4)?;
+                let rate = format.u32()?;
+                format.take(4)?;
+                ensure!(rate > 0 && format.u16()? > 0, "the format is wrong");
+                formatted = true;
+            }
+            _ => drop(file.take(size)?),
         }
+        file.take(size % 2)?;
     }
-    for size in [bone + 61, body * 2 + 97] {
-        for _ in 0..file.u32()? {
-            file.texts(2)?;
-            file.take(size)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

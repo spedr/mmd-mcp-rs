@@ -16,8 +16,9 @@ use serde_json::{Map, Value, json};
 
 use crate::mmd::{Mmd, check_frame, editable, go_to, with_messages};
 use crate::process::temporary;
+use crate::room;
 use crate::rotation;
-use crate::vmd::{CAMERA_NAME, Motion, same_key_name};
+use crate::vmd::{CAMERA_NAME, Motion, key_name};
 
 const DEFAULT_CURVE: [u8; 4] = [20, 20, 107, 107];
 const DEFAULT_LIMIT: usize = 100;
@@ -440,7 +441,8 @@ struct AccessoryInput {
     /// Accessory slot, as listed by `get_scene`.
     accessory: u8,
     frame: u32,
-    /// Offset [x, y, z] from the parent.
+    /// Offset [x, y, z] from the parent. MMD keeps 7 characters of each number here, such
+    /// as -1234.6.
     position: Option<[f32; 3]>,
     /// Degrees [x, y, z].
     rotation: Option<[f32; 3]>,
@@ -496,6 +498,14 @@ fn curves<const N: usize>(input: CurveInput, kept: Option<[[u8; 4]; N]>) -> Resu
     }
 }
 
+/// Writes a number in the 7 characters that MMD reads from the accessory panel.
+fn short(value: f32) -> Result<String> {
+    let exact = value.to_string();
+    let mut rounded = (0..=5).rev().map(|digits| format!("{value:.digits$}"));
+    let text = if exact.len() <= 7 { Some(exact) } else { rounded.find(|text| text.len() <= 7) };
+    text.with_context(|| format!("{value} has more than the 7 characters that MMD takes"))
+}
+
 fn finite(values: &[f32]) -> Result<()> {
     ensure!(values.iter().all(|value| value.is_finite()), "numbers must be finite");
     Ok(())
@@ -542,6 +552,9 @@ fn write(
     after: Vec<Step>,
 ) -> Result<()> {
     ensure!(!(motion.is_empty() && after.is_empty()), "there are no keys to write");
+    for (kind, keys) in motion.places() {
+        room::for_keys(mmd, slot, kind, &keys)?;
+    }
     // MMD inserts motion files at the current frame, so load them at frame 0.
     let mut run = Run {
         steps: vec![go_to(0), Step::SelectModel(slot)],
@@ -661,7 +674,7 @@ fn model_motion(
 fn check_name(name: &str, known: &[&str], what: &str) -> Result<()> {
     let first = known
         .iter()
-        .find(|known| same_key_name(known, name))
+        .find(|known| key_name(known) == key_name(name))
         .filter(|_| known.contains(&name))
         .ok_or_else(|| anyhow!("the model has no {what} \"{name}\"; see get_model"))?;
     ensure!(
@@ -822,7 +835,9 @@ fn accessory_steps(mmd: &mut Mmd, inputs: Vec<AccessoryInput>) -> Result<Vec<Ste
         }
         let numbers = state.position.iter().chain(&state.rotation);
         let numbers = numbers.chain([&state.scale, &state.opacity]);
-        steps.extend((478..).zip(numbers).map(|(id, value)| Step::Type(id, value.to_string())));
+        for (id, &value) in (478..).zip(numbers) {
+            steps.push(Step::Type(id, short(value)?));
+        }
         steps.extend([
             Step::Check(476, state.visible),
             Step::Check(486, state.shadow),
@@ -928,6 +943,7 @@ pub(crate) fn edit(mmd: &mut Mmd, input: EditKeys) -> Result<Value> {
         ..Run::default()
     };
     let (first, last) = (query.first, query.last);
+    let selection = query.clone();
     run.steps.push(Step::SelectKeys(query));
     match input.operation {
         Operation::Delete => run.steps.push(Step::Command(423)),
@@ -939,6 +955,10 @@ pub(crate) fn edit(mmd: &mut Mmd, input: EditKeys) -> Result<Value> {
                 run.steps.push(Step::SelectModel(Some(to_model)));
             }
             check_frame(to_frame)?;
+            for kind in selection.kinds.clone() {
+                let copied = mmd.count(KeyQuery { kinds: vec![kind], ..selection.clone() })?;
+                room::for_more(mmd, to_model.or(model), kind, copied)?;
+            }
             run.steps.extend([go_to(to_frame), Step::Command(if mirrored { 422 } else { 421 })]);
         }
         Operation::Transform {
@@ -1026,6 +1046,15 @@ mod tests {
         ] {
             assert!(query(refused.clone()).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn accessory_values_are_rounded_to_fit() {
+        assert_eq!(short(-1234.5678).unwrap(), "-1234.6");
+        assert_eq!(short(0.123_456_78).unwrap(), "0.12346");
+        assert_eq!(short(1.5).unwrap(), "1.5");
+        assert_eq!(short(1_234_567.0).unwrap(), "1234567");
+        assert!(short(-1_234_567.0).is_err());
     }
 
     #[test]

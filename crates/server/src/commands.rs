@@ -1,13 +1,13 @@
 //! One-shot commands of MMD's menus and buttons.
 
 use anyhow::{Context, Result, ensure};
-use mmd_protocol::{DialogAnswer, Run, Step};
+use mmd_protocol::{DialogAnswer, KeyKind, Run, Step};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::files;
 use crate::mmd::{Mmd, check_frame, editable, go_to, with_messages};
+use crate::{files, room};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -31,7 +31,8 @@ pub(crate) struct RunCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum Command {
-    /// Undoes the last edit of `model`. Scene keys have no undo.
+    /// Undoes the last change to bone keys of `model`. Morph, display and scene keys have no
+    /// undo, so this would take back an older change to the bones.
     Undo,
     /// Redoes what was last undone on `model`.
     Redo,
@@ -167,7 +168,10 @@ pub(crate) fn run(mmd: &mut Mmd, input: &RunCommand) -> Result<Value> {
     if let Some(slot) = input.accessory {
         run.steps.extend([Step::SelectModel(None), Step::SelectAccessory(slot)]);
     }
-    if input.command == Command::RegisterPose {
+    if let (Command::RegisterPose, Some(slot)) = (input.command, input.model) {
+        let changed = mmd.pose(slot)?.into_iter().filter(|bone| bone.unregistered);
+        let keys = changed.map(|bone| (bone.name, scene.frame)).collect();
+        room::for_keys(mmd, input.model, KeyKind::Bone, &keys)?;
         // Select the bones the pose changed.
         run.steps.push(Step::Command(501));
     }

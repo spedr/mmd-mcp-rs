@@ -58,7 +58,7 @@ MikuMikuEffect is untested.
 
 ## Good to know
 
-- Save first. MMD cannot undo camera, light, gravity or accessory keyframes.
+- Save first. MMD can only undo bone keyframes.
 - Files are not overwritten, and unsaved changes are not dropped, unless the agent
   explicitly says so.
 - If MMD runs as administrator, your MCP client must too.
